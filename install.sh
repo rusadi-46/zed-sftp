@@ -138,7 +138,28 @@ next_steps_for_existing_extension() {
 	echo "  3. Restart Zed."
 }
 
+# Installer menghapus isi INSTALL_HOME dengan rm -rf, jadi ZED_SFTP_HOME yang keliru (mis. $HOME)
+# bisa menghapus data pengguna. Hanya folder kosong atau folder bertanda instalasi yang boleh dipakai.
+INSTALL_MARKER=".zed-sftp-install"
+assert_install_home() {
+	case "$INSTALL_HOME" in
+		/*) ;;
+		*) die "ZED_SFTP_HOME harus path absolut: $INSTALL_HOME" ;;
+	esac
+	local resolved home_resolved
+	resolved="$(cd "$INSTALL_HOME" 2>/dev/null && pwd -P || printf '%s' "$INSTALL_HOME")"
+	home_resolved="$(cd "$HOME" && pwd -P)"
+	if [ "$resolved" = / ] || [ "$resolved" = "$home_resolved" ]; then
+		die "ZED_SFTP_HOME tidak boleh / atau \$HOME: $INSTALL_HOME"
+	fi
+	if [ -d "$INSTALL_HOME" ] && [ -n "$(ls -A "$INSTALL_HOME")" ] && [ ! -f "$INSTALL_HOME/$INSTALL_MARKER" ] \
+		&& [ ! -f "$INSTALL_HOME/server/dist/cli.js" ]; then
+		die "$INSTALL_HOME berisi file lain dan bukan folder instalasi SFTP File Sync; pilih ZED_SFTP_HOME lain."
+	fi
+}
+
 uninstall() {
+	assert_install_home
 	need node "Dibutuhkan untuk merapikan tasks.json dan keymap.json."
 	update_tasks remove
 	update_keymap remove
@@ -150,11 +171,12 @@ uninstall() {
 
 install() {
 	local with_keymap="$1"
-	need node "Pasang Node.js 18 atau lebih baru."
+	assert_install_home
+	need node "Pasang Node.js 20 atau lebih baru."
 	need npm "Pasang npm."
 	local node_major
 	node_major="$(node -p 'process.versions.node.split(".")[0]')"
-	[ "$node_major" -ge 18 ] || die "Node.js $node_major terlalu lama, minimal 18."
+	[ "$node_major" -ge 20 ] || die "Node.js $node_major terlalu lama, minimal 20."
 	command -v rustup >/dev/null 2>&1 || echo "peringatan: rustup tidak ditemukan. Zed butuh rustup untuk mengompilasi dev extension." >&2
 
 	echo "==> Build language server"
@@ -162,6 +184,7 @@ install() {
 
 	echo "==> Pasang server ke $INSTALL_HOME/server"
 	mkdir -p "$INSTALL_HOME"
+	touch "$INSTALL_HOME/$INSTALL_MARKER"
 	local staging="$INSTALL_HOME/server.new"
 	rm -rf "$staging"
 	mkdir -p "$staging"

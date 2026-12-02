@@ -18,6 +18,7 @@ export interface SftpConfig {
     concurrency?: number;
     connectTimeout?: number;
     keepalive?: number;
+    strictHostKeyChecking?: boolean;
     secure?: boolean | "implicit";
     secureOptions?: ConnectionOptions;
     interactiveAuth?: boolean;

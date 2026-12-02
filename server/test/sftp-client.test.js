@@ -1,3 +1,4 @@
+require("./isolate-home");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const test = require("node:test");
@@ -370,4 +371,144 @@ test("FTPS can be enabled with protocol ftps or the vscode-sftp secure flag", as
   assert.equal(await secureFor({ protocol: "ftps", secure: "implicit" }), "implicit");
   assert.equal(await secureFor({ protocol: "ftp", secure: true }), true);
   assert.equal(await secureFor({ protocol: "ftp" }), false);
+});
+
+function stubOpenSsh(t, knownHosts, extra = "") {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zed-sftp-kh-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "known_hosts");
+  fs.writeFileSync(file, knownHosts);
+  t.mock.method(require("node:child_process"), "execFile", (cmd, args, options, callback) => {
+    callback(null, `hostname example.com\nport 22\nuserknownhostsfile ${file}\nglobalknownhostsfile none\n${extra}`);
+  });
+}
+
+// Mensimulasikan ssh2: connect gagal bila hostVerifier menolak kunci server.
+function presentHostKey(transport, key) {
+  const seen = {};
+  transport.connect = async (config) => {
+    seen.config = config;
+    if (config.hostVerifier && !config.hostVerifier(key)) throw new Error("Host denied (verification failed)");
+  };
+  transport.mkdir = async () => {};
+  transport.put = async () => {};
+  return seen;
+}
+
+test("SFTP accepts a host key listed in known_hosts", async (t) => {
+  const key = Buffer.from("server-key");
+  stubOpenSsh(t, `example.com ssh-ed25519 ${key.toString("base64")}\n`);
+  const { client, transport } = createClient();
+  const seen = presentHostKey(transport, key);
+
+  await client.uploadFile("/workspace/index.js");
+
+  assert.equal(typeof seen.config.hostVerifier, "function");
+  assert.equal(seen.config.algorithms.serverHostKey[0], "ssh-ed25519");
+});
+
+test("SFTP refuses unknown and changed host keys with actionable errors", async (t) => {
+  stubOpenSsh(t, `example.com ssh-ed25519 ${Buffer.from("trusted").toString("base64")}\n`);
+
+  const changed = createClient();
+  presentHostKey(changed.transport, Buffer.from("attacker"));
+  await assert.rejects(changed.client.uploadFile("/workspace/index.js"), /does not match known_hosts.*intercepting/);
+
+  const unknown = createClient({ host: "new.example.com" });
+  t.mock.method(require("node:child_process"), "execFile", (cmd, args, options, callback) => {
+    callback(null, "hostname new.example.com\nport 2200\nuserknownhostsfile /nonexistent/known_hosts\n");
+  });
+  presentHostKey(unknown.transport, Buffer.from("whatever"));
+  await assert.rejects(
+    unknown.client.uploadFile("/workspace/index.js"),
+    /Host key for \[new\.example\.com\]:2200 is not in known_hosts\. Run `ssh -p 2200 deploy@new\.example\.com` once/,
+  );
+});
+
+test("HostKeyAlias from the SSH config is used for the known_hosts lookup", async (t) => {
+  const key = Buffer.from("aliased-key");
+  stubOpenSsh(t, `prod-alias ssh-ed25519 ${key.toString("base64")}\n`, "hostkeyalias prod-alias\n");
+  const { client, transport } = createClient();
+  presentHostKey(transport, key);
+
+  await client.uploadFile("/workspace/index.js");
+});
+
+test("strictHostKeyChecking false skips verification", async (t) => {
+  stubOpenSsh(t, "");
+  const { client, transport } = createClient({ strictHostKeyChecking: false });
+  const seen = presentHostKey(transport, Buffer.from("anything"));
+
+  await client.uploadFile("/workspace/index.js");
+
+  assert.equal(seen.config.hostVerifier, undefined);
+});
+
+test("privateKeyPath expands only a leading tilde", async (t) => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  stubOpenSsh(t, "", "");
+  const keyFile = path.join(os.homedir(), "id~test");
+  fs.writeFileSync(keyFile, "KEY");
+  for (const privateKeyPath of ["~/id~test", keyFile]) {
+    const { client, transport } = createClient({ password: undefined, privateKeyPath, strictHostKeyChecking: false });
+    const seen = presentHostKey(transport, Buffer.from("x"));
+
+    await client.uploadFile("/workspace/index.js");
+
+    assert.equal(seen.config.privateKey.toString(), "KEY", privateKeyPath);
+  }
+});
+
+test("folder download rejects remote names that escape the target folder", async (t) => {
+  const { client, transport, workspace } = await createWorkspaceClient(t);
+  let filter;
+  transport.downloadDir = async (_src, _dst, options) => { filter = options.filter; };
+  await client.downloadFolder(path.join(workspace, "app"));
+
+  for (const name of ["../escape.php", "..", "a/../../b", "evil\\..\\x", "."]) {
+    assert.throws(() => filter(`/srv/app/app/${name}`, false), /Unsafe remote file name/, name);
+  }
+  assert.equal(filter("/srv/app/app/sub/ok.php", false), true);
+
+  // Root "/" menghasilkan path "//name" dari ssh2-sftp-client.
+  const root = await createWorkspaceClient(t, { remotePath: "/" });
+  let rootFilter;
+  root.transport.downloadDir = async (_src, _dst, options) => { rootFilter = options.filter; };
+  await root.client.downloadFolder(root.workspace);
+  assert.equal(rootFilter("//index.php", false), true);
+  assert.throws(() => rootFilter("//../x", false), /Unsafe remote file name/);
+});
+
+test("uploads skip or refuse symlinks that point outside the context", async (t) => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const { client, transport, workspace } = await createWorkspaceClient(t);
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "zed-sftp-outside-"));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(outside, "id_rsa"), "PRIVATE");
+  fs.mkdirSync(path.join(workspace, "storage"));
+  fs.writeFileSync(path.join(workspace, "storage", "real.txt"), "ok");
+  fs.symlinkSync(path.join(outside, "id_rsa"), path.join(workspace, "key"));
+  fs.symlinkSync(outside, path.join(workspace, "outside-dir"));
+  fs.symlinkSync(path.join(workspace, "storage"), path.join(workspace, "public-storage"));
+  fs.symlinkSync(path.join(workspace, "missing"), path.join(workspace, "dangling"));
+
+  let filter;
+  transport.uploadDir = async (_src, _dst, options) => { filter = options.filter; };
+  await client.uploadFolder(workspace);
+
+  assert.equal(filter(path.join(workspace, "key"), false), false);
+  assert.equal(filter(path.join(workspace, "outside-dir"), false), false);
+  assert.equal(filter(path.join(workspace, "dangling"), false), false);
+  assert.equal(filter(path.join(workspace, "public-storage"), false), true, "symlinks inside the context are kept");
+  assert.equal(filter(path.join(workspace, "storage", "real.txt"), false), true);
+
+  let put = false;
+  transport.mkdir = async () => {};
+  transport.put = async () => { put = true; };
+  await assert.rejects(client.uploadFile(path.join(workspace, "key")), /Refusing to upload a symlink/);
+  assert.equal(put, false);
 });

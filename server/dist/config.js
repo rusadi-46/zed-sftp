@@ -218,9 +218,11 @@ class ConfigManager {
             if (!this.ignorePatterns.includes("node_modules")) {
                 this.ignorePatterns.push("node_modules");
             }
-            const relativeConfigPath = path.relative(this.workspaceFolder, configPath).split(path.sep).join("/");
-            if (!this.ignorePatterns.includes(relativeConfigPath)) {
-                this.ignorePatterns.push(relativeConfigPath);
+            // Semua lokasi config bisa berisi password, bukan hanya yang sedang dipakai.
+            for (const candidate of [".zed/sftp.json", ".vscode/sftp.json", "sftp.json"]) {
+                if (!this.ignorePatterns.includes(candidate)) {
+                    this.ignorePatterns.push(candidate);
+                }
             }
             return this.config;
         }

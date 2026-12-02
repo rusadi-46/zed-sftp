@@ -1,10 +1,12 @@
 import Client from 'ssh2-sftp-client';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as os from 'os';
 import { execFile } from 'node:child_process';
 import { Connection } from 'vscode-languageserver';
 import { SftpConfig, ConfigManager } from './config';
 import { FtpTransport } from './ftp-transport';
+import { checkHostKey, hostKeyAlgorithms, readKnownHosts } from './known-hosts';
 
 type DirFilter = (filePath: string, isDirectory: boolean) => boolean;
 
@@ -25,8 +27,26 @@ interface RemoteTransport {
 
 const isFtp = (config: SftpConfig) => config.protocol === 'ftp' || config.protocol === 'ftps';
 
-async function resolveEndpoint(host: string, port?: number) {
-  const direct = { host, port: port ?? 22 };
+function expandHome(filePath: string): string {
+  return filePath === '~' || filePath.startsWith('~/') ? path.join(os.homedir(), filePath.slice(1)) : filePath;
+}
+
+const DEFAULT_KNOWN_HOSTS = [
+  '~/.ssh/known_hosts',
+  '~/.ssh/known_hosts2',
+  '/etc/ssh/ssh_known_hosts',
+  '/etc/ssh/ssh_known_hosts2',
+];
+
+interface Endpoint {
+  host: string;
+  port: number;
+  knownHostsFiles: string[];
+  hostKeyAlias?: string;
+}
+
+async function resolveEndpoint(host: string, port?: number): Promise<Endpoint> {
+  const direct = { host, port: port ?? 22, knownHostsFiles: DEFAULT_KNOWN_HOSTS.map(expandHome) };
   // Host tokens can be expanded by Match exec directives in the user's SSH config.
   if (!/^[a-zA-Z0-9_.:][a-zA-Z0-9_.:%-]*$/.test(host)) return direct;
 
@@ -51,7 +71,19 @@ async function resolveEndpoint(host: string, port?: number) {
   if (!hostname || !Number.isInteger(sshPort) || sshPort < 1 || sshPort > 65535) {
     throw new Error(`Invalid endpoint in OpenSSH configuration for ${host}`);
   }
-  return { host: hostname, port: port ?? sshPort };
+  // File known_hosts dan HostKeyAlias diambil dari konfigurasi OpenSSH agar verifikasi sama dengan `ssh`.
+  const files = (name: string) =>
+    new RegExp(`^${name}[ \\t]+(.+?)[ \\t]*\\r?$`, 'im').exec(stdout)?.[1].split(/\s+/) ?? [];
+  const knownHostsFiles = [...files('userknownhostsfile'), ...files('globalknownhostsfile')]
+    .filter((file) => file !== 'none')
+    .map(expandHome);
+  const hostKeyAlias = /^hostkeyalias[ \t]+(\S+)[ \t]*\r?$/im.exec(stdout)?.[1];
+  return {
+    host: hostname,
+    port: port ?? sshPort,
+    knownHostsFiles: knownHostsFiles.length > 0 ? knownHostsFiles : direct.knownHostsFiles,
+    hostKeyAlias,
+  };
 }
 
 export class SftpClient {
@@ -149,17 +181,21 @@ export class SftpClient {
     }
 
     try {
+      const endpoint = await resolveEndpoint(this.config.host, this.config.port);
       const connectConfig: any = {
-        ...await resolveEndpoint(this.config.host, this.config.port),
+        host: endpoint.host,
+        port: endpoint.port,
         username: this.config.username,
       };
+      if (this.config.strictHostKeyChecking !== false) {
+        this.verifyHostKey(connectConfig, endpoint);
+      }
 
       // Handle authentication
       if (this.config.password) {
         connectConfig.password = this.config.password;
       } else if (this.config.privateKeyPath) {
-        const keyPath = this.config.privateKeyPath.replace('~', process.env.HOME || '');
-        connectConfig.privateKey = fs.readFileSync(keyPath);
+        connectConfig.privateKey = fs.readFileSync(expandHome(this.config.privateKeyPath));
 
         if (this.config.passphrase) {
           connectConfig.passphrase = this.config.passphrase;
@@ -187,13 +223,42 @@ export class SftpClient {
         connectConfig.keepaliveInterval = this.config.keepalive;
       }
 
+      this.hostKeyError = undefined;
       await this.client.connect(connectConfig);
       this.isConnected = true;
       this.connection.console.log(`Connected to ${this.config.host}`);
     } catch (error) {
       this.isConnected = false;
-      throw new Error(`Failed to connect to SFTP server: ${error}`);
+      throw new Error(`Failed to connect to SFTP server: ${this.hostKeyError ?? error}`);
     }
+  }
+
+  private hostKeyError: Error | undefined;
+
+  // Tanpa hostVerifier, ssh2 menerima host key apa pun sehingga penyamar di jaringan bisa
+  // menangkap password. Kunci dicocokkan dengan known_hosts milik OpenSSH, seperti `ssh`.
+  private verifyHostKey(connectConfig: any, endpoint: Endpoint): void {
+    const knownHosts = readKnownHosts(endpoint.knownHostsFiles);
+    const names = endpoint.hostKeyAlias
+      ? [endpoint.hostKeyAlias]
+      : [...new Set([endpoint.host, this.config.host])];
+    const label = endpoint.port === 22 ? names[0] : `[${names[0]}]:${endpoint.port}`;
+
+    connectConfig.algorithms = { serverHostKey: hostKeyAlgorithms(knownHosts, names, endpoint.port) };
+    connectConfig.hostVerifier = (key: Buffer) => {
+      const status = checkHostKey(knownHosts, names, endpoint.port, key);
+      if (status === 'match') return true;
+
+      const sshCommand = `ssh${endpoint.port === 22 ? '' : ` -p ${endpoint.port}`} ${this.config.username}@${this.config.host}`;
+      this.hostKeyError = new Error(
+        status === 'unknown'
+          ? `Host key for ${label} is not in known_hosts. Run \`${sshCommand}\` once in a terminal to verify and save it, then retry.`
+          : status === 'revoked'
+            ? `Host key for ${label} is marked @revoked in known_hosts; refusing to connect.`
+            : `Host key for ${label} does not match known_hosts. The server key changed or someone may be intercepting the connection. Verify with the server administrator before updating known_hosts (ssh-keygen -R ${names[0]}).`,
+      );
+      return false;
+    };
   }
 
   private async disconnect(): Promise<void> {
@@ -278,13 +343,49 @@ export class SftpClient {
   // Folder transfer harus memakai pola ignore yang sama dengan upload-on-save; tanpa filter ini
   // .git, node_modules, dan .zed/sftp.json (bisa berisi password) ikut terkirim ke server.
   private localFilter(): (localPath: string) => boolean {
-    return (localPath) => !this.configManager.shouldIgnore(localPath);
+    return (localPath) => {
+      if (this.configManager.shouldIgnore(localPath)) return false;
+      if (this.isSymlinkOutsideContext(localPath)) {
+        this.connection.console.warn(`Skipping symlink that points outside the context path: ${localPath}`);
+        return false;
+      }
+      return true;
+    };
+  }
+
+  // Symlink diikuti saat upload, jadi tautan ke luar context (mis. ke ~/.ssh) bisa mengirim file
+  // rahasia ke server. Tautan rusak juga ditolak karena tujuannya tidak bisa diperiksa.
+  private isSymlinkOutsideContext(localPath: string): boolean {
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(localPath);
+    } catch {
+      // File yang hilang di tengah transfer bukan symlink; transfernya sendiri yang akan melaporkan error.
+      return false;
+    }
+    if (!stat.isSymbolicLink()) return false;
+
+    let target: string;
+    try {
+      target = fs.realpathSync(localPath);
+    } catch {
+      return true;
+    }
+    const root = fs.realpathSync(this.configManager.getContextPath());
+    const relative = path.relative(root, target);
+    return relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
   }
 
   private remoteFilter(remoteRoot: string, localRoot: string): (remotePath: string) => boolean {
     return (remotePath) => {
-      const relative = path.posix.relative(remoteRoot, remotePath);
-      return !this.configManager.shouldIgnore(path.join(localRoot, ...relative.split('/')));
+      // Nama file datang dari server dan tidak tepercaya: ssh2-sftp-client menulis ke
+      // join(localDir, name), sehingga nama seperti "../x" bisa menulis di luar workspace.
+      const relative = remotePath.slice(remoteRoot.length).replace(/^\//, '');
+      const segments = relative.split('/');
+      if (segments.some((segment) => segment === '' || segment === '.' || segment === '..' || segment.includes('\\'))) {
+        throw new Error(`Unsafe remote file name: ${remotePath}`);
+      }
+      return !this.configManager.shouldIgnore(path.join(localRoot, ...segments));
     };
   }
 
@@ -296,6 +397,10 @@ export class SftpClient {
       if (!remotePath) {
         this.connection.console.warn(`File is outside context path: ${localPath}`);
         return;
+      }
+
+      if (this.isSymlinkOutsideContext(localPath)) {
+        throw new Error(`Refusing to upload a symlink that points outside the context path: ${localPath}`);
       }
 
       const remoteDir = path.posix.dirname(remotePath);

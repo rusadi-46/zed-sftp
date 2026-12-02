@@ -24,6 +24,8 @@ export function startWatcher(options: WatcherOptions): FSWatcher {
 
 	const watcher = watch(options.root, {
 		ignoreInitial: true,
+		// Jangan masuk ke folder lewat symlink; upload untuk tautan ke luar context ditolak SftpClient.
+		followSymlinks: false,
 		ignored: (filePath, stats) =>
 			filePath !== options.root && (options.shouldIgnore(filePath) || (stats?.isFile() === true && !matches(filePath))),
 		awaitWriteFinish: { stabilityThreshold: options.stabilityMs ?? 300, pollInterval: 50 },

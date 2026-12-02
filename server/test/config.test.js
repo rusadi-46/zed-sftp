@@ -157,3 +157,17 @@ test("FTP and FTPS require a password and unknown protocols are rejected", async
   await assert.rejects(load({ protocol: "ftp", password: "p", secure: "control" }), /Unsupported secure value "control"/);
   assert.equal((await load({ password: "p" })).protocol, "sftp");
 });
+
+test("every SFTP config location is ignored, not only the one in use", async (t) => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "zed-sftp-config-ignore-"));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(workspace, ".zed"));
+  fs.mkdirSync(path.join(workspace, ".vscode"));
+  fs.writeFileSync(path.join(workspace, ".zed", "sftp.json"), JSON.stringify({ host: "h", username: "u", password: "p", remotePath: "/r" }));
+  const manager = new ConfigManager(workspace);
+  await manager.loadConfig();
+
+  assert.equal(manager.shouldIgnore(path.join(workspace, ".vscode", "sftp.json")), true);
+  assert.equal(manager.shouldIgnore(path.join(workspace, "sftp.json")), true);
+  assert.equal(manager.shouldIgnore(path.join(workspace, ".vscode", "settings.json")), false);
+});

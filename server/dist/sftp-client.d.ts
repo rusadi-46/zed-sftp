@@ -15,12 +15,15 @@ export declare class SftpClient {
     private connect;
     private protocolName;
     private establishConnection;
+    private hostKeyError;
+    private verifyHostKey;
     private disconnect;
     private isConnectionFailure;
     private executeWithReconnect;
     reconnect(): Promise<void>;
     private resetConnection;
     private localFilter;
+    private isSymlinkOutsideContext;
     private remoteFilter;
     uploadFile(localPath: string): Promise<void>;
     downloadFile(localPath: string): Promise<void>;

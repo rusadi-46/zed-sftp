@@ -35,7 +35,7 @@ The language server is written in Node.js/TypeScript and uses the `ssh2-sftp-cli
 |-------------|---------|-----|
 | Linux or macOS | - | `install.sh` is a Bash script. On Windows, use the manual setup in [DEVELOPMENT.md](DEVELOPMENT.md). |
 | [Zed](https://zed.dev) | recent stable (tested on 1.30) | Editor that hosts the extension |
-| [Node.js](https://nodejs.org) + npm | Node 18 or later | Builds and runs the language server and the `zed-sftp` CLI |
+| [Node.js](https://nodejs.org) + npm | Node 20 or later | Builds and runs the language server and the `zed-sftp` CLI |
 | [rustup](https://rustup.rs) | stable toolchain | Zed compiles dev extensions with your Rust toolchain |
 | Git | any | Cloning the repository |
 | OpenSSH client (`ssh`) | any | Optional; resolves host aliases from `~/.ssh/config` |
@@ -44,7 +44,7 @@ The language server is written in Node.js/TypeScript and uses the `ssh2-sftp-cli
 Check them with:
 
 ```bash
-node --version    # v18 or later
+node --version    # v20 or later
 npm --version
 rustup --version
 echo "$PATH" | tr ':' '\n' | grep -x "$HOME/.local/bin"
@@ -115,6 +115,23 @@ Create a `.zed/sftp.json` file in your project root. The file supports JSONC com
   ]
 }
 ```
+
+**Keep credentials out of git.** `sftp.json` can hold a password or passphrase. Add it to the project's `.gitignore` before committing:
+
+```gitignore
+.zed/sftp.json
+.vscode/sftp.json
+```
+
+The extension never uploads `.zed/sftp.json`, `.vscode/sftp.json`, or a root `sftp.json` to the server, even during Sync Workspace.
+
+### Host Key Verification
+
+SFTP connections verify the server's host key against your OpenSSH `known_hosts` files, the same ones `ssh` uses (including `UserKnownHostsFile` and `HostKeyAlias` from `~/.ssh/config`). This stops someone on your network from impersonating the server and capturing your password.
+
+- **Host not in `known_hosts`:** the connection is refused. Run `ssh user@host` (add `-p PORT` for a non-standard port) once in a terminal, check the fingerprint, accept it, then retry in Zed.
+- **Host key changed:** the connection is refused with a warning. Confirm the change with the server administrator before removing the old key with `ssh-keygen -R host`.
+- `"strictHostKeyChecking": false` turns verification off. Use it only for throwaway test servers.
 
 ### Authentication Options
 
@@ -258,7 +275,9 @@ Both sync directions work from the `context` folder (or the workspace root when 
 
 **Diff with Remote** downloads the server copy to a temporary folder and opens it next to your local file with `zed --diff`. It needs the Zed CLI (`zed`) on your `PATH`; if it is missing, run `cli: install cli binary` from the command palette.
 
-Folder uploads, folder downloads, and both sync directions skip everything matched by `ignore`, plus `.git`, `node_modules`, and the SFTP config file itself. Patterns without a `/` (for example `*.log`) match at any depth, like `.gitignore`.
+Folder uploads, folder downloads, and both sync directions skip everything matched by `ignore`, plus `.git`, `node_modules`, and SFTP config files. Patterns without a `/` (for example `*.log`) match at any depth, like `.gitignore`.
+
+Symlinks that point outside the `context` folder are never uploaded, so a link such as `key -> ~/.ssh/id_rsa` in a cloned project cannot leak to the server. Symlinks within the project are uploaded as regular files. Folder downloads stop with an error if the server returns a file name that would land outside the target folder.
 
 **Project panel right-click is not supported.** Zed does not let extensions add items to the project panel context menu or the command palette, and tasks cannot read which file is selected in the panel. Open the file, then use a shortcut, a task, or the editor's code actions.
 
@@ -344,6 +363,7 @@ This removes the server, the CLI, and the SFTP tasks and shortcuts. Your other t
 | `protocol` | string | `sftp` | `sftp`, `ftp`, or `ftps` |
 | `secure` | boolean \| `"implicit"` | `false` | FTP only: `true` for explicit TLS, `"implicit"` for implicit TLS |
 | `secureOptions` | object | - | FTPS only: Node.js TLS options, for example `{ "rejectUnauthorized": false }` |
+| `strictHostKeyChecking` | boolean | `true` | SFTP only: refuse servers whose host key is unknown or does not match `known_hosts` |
 | `host` | string | **required** | Server hostname |
 | `port` | number | `22` (SFTP), `21` (FTP) | Server port |
 | `username` | string | **required** | Username |
@@ -377,7 +397,7 @@ This removes the server, the CLI, and the SFTP tasks and shortcuts. Your other t
 
 1. **Check Node.js is installed**:
    ```bash
-   node --version  # Should be v18 or later
+   node --version  # Should be v20 or later
    ```
 
 2. **Check Zed logs**:

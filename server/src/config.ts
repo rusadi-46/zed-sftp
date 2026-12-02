@@ -22,6 +22,8 @@ export interface SftpConfig {
 	concurrency?: number;
 	connectTimeout?: number;
 	keepalive?: number;
+	// SFTP: tolak host key yang tidak cocok dengan known_hosts. false mematikan verifikasi (tidak disarankan).
+	strictHostKeyChecking?: boolean;
 	// Kompatibel vscode-sftp: protocol "ftp" + secure true berarti FTPS.
 	secure?: boolean | "implicit";
 	// Opsi TLS untuk ftps, mis. { "rejectUnauthorized": false } untuk sertifikat self-signed.
@@ -253,9 +255,11 @@ export class ConfigManager {
 				this.ignorePatterns.push("node_modules");
 			}
 
-			const relativeConfigPath = path.relative(this.workspaceFolder, configPath).split(path.sep).join("/");
-			if (!this.ignorePatterns.includes(relativeConfigPath)) {
-				this.ignorePatterns.push(relativeConfigPath);
+			// Semua lokasi config bisa berisi password, bukan hanya yang sedang dipakai.
+			for (const candidate of [".zed/sftp.json", ".vscode/sftp.json", "sftp.json"]) {
+				if (!this.ignorePatterns.includes(candidate)) {
+					this.ignorePatterns.push(candidate);
+				}
 			}
 
 			return this.config;
