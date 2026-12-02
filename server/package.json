@@ -3,6 +3,9 @@
   "version": "1.0.3",
   "description": "SFTP Language Server for Zed",
   "main": "dist/index.js",
+  "bin": {
+    "zed-sftp": "dist/cli.js"
+  },
   "files": [
     "dist"
   ],

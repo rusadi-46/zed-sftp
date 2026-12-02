@@ -1,78 +1,62 @@
 [
   {
-    "label": "SFTP: Upload Current File",
-    "command": "scp",
-    "args": [
-      "$ZED_FILE",
-      "user@host:/remote/path/$ZED_RELATIVE_FILE"
-    ],
-    "reveal": "always",
-    "tags": ["sftp", "upload"]
+    "label": "SFTP: Upload File",
+    "command": "zed-sftp upload \"$ZED_WORKTREE_ROOT\" \"$ZED_FILE\"",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "no_focus",
+    "hide": "on_success",
+    "tags": [
+      "sftp",
+      "upload"
+    ]
   },
   {
-    "label": "SFTP: Upload Project",
-    "command": "rsync",
-    "args": [
-      "-avz",
-      "--progress",
-      "--exclude='.git'",
-      "--exclude='node_modules'",
-      "--exclude='.zed'",
-      "--exclude='*.log'",
-      ".",
-      "user@host:/remote/path/"
-    ],
-    "reveal": "always",
-    "tags": ["sftp", "upload", "sync"]
+    "label": "SFTP: Download File",
+    "command": "zed-sftp download \"$ZED_WORKTREE_ROOT\" \"$ZED_FILE\"",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "no_focus",
+    "hide": "on_success",
+    "tags": [
+      "sftp",
+      "download"
+    ]
   },
   {
-    "label": "SFTP: Download Project",
-    "command": "rsync",
-    "args": [
-      "-avz",
-      "--progress",
-      "--exclude='.git'",
-      "user@host:/remote/path/",
-      "."
-    ],
-    "reveal": "always",
-    "tags": ["sftp", "download", "sync"]
+    "label": "SFTP: Upload Current Folder",
+    "command": "zed-sftp upload-folder \"$ZED_WORKTREE_ROOT\" \"$ZED_DIRNAME\"",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "no_focus",
+    "hide": "on_success",
+    "tags": [
+      "sftp",
+      "upload"
+    ]
   },
   {
-    "label": "SFTP: Sync Both Ways",
-    "command": "rsync",
-    "args": [
-      "-avzu",
-      "--progress",
-      "--exclude='.git'",
-      "--exclude='node_modules'",
-      ".",
-      "user@host:/remote/path/"
-    ],
-    "reveal": "always",
-    "tags": ["sftp", "sync"]
+    "label": "SFTP: Download Current Folder",
+    "command": "zed-sftp download-folder \"$ZED_WORKTREE_ROOT\" \"$ZED_DIRNAME\"",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "no_focus",
+    "hide": "on_success",
+    "tags": [
+      "sftp",
+      "download"
+    ]
   },
   {
-    "label": "SFTP: Dry Run Upload",
-    "command": "rsync",
-    "args": [
-      "-avzn",
-      "--exclude='.git'",
-      ".",
-      "user@host:/remote/path/"
-    ],
-    "reveal": "always",
-    "tags": ["sftp", "test"]
-  },
-  {
-    "label": "SFTP: Watch and Sync",
-    "command": "bash",
-    "args": [
-      "-c",
-      "fswatch -o . | xargs -n1 -I{} rsync -avz --exclude='.git' . user@host:/remote/path/"
-    ],
-    "reveal": "always",
-    "tags": ["sftp", "watch"]
+    "label": "SFTP: Sync Workspace",
+    "command": "zed-sftp sync \"$ZED_WORKTREE_ROOT\"",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "no_focus",
+    "hide": "on_success",
+    "tags": [
+      "sftp",
+      "sync"
+    ]
   }
 ]
-
