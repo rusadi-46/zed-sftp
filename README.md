@@ -24,22 +24,28 @@ The language server is written in Node.js/TypeScript and uses the `ssh2-sftp-cli
 
 ## 📦 Installation
 
-### Prerequisites
+### Requirements
 
-1. **Rust** - Required to compile the extension to WebAssembly
-   ```bash
-   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-   # After installation, add WebAssembly target:
-   rustup target add wasm32-wasip1
-   ```
+| Requirement | Version | Why |
+|-------------|---------|-----|
+| Linux or macOS | - | `install.sh` is a Bash script. On Windows, use the manual setup in [DEVELOPMENT.md](DEVELOPMENT.md). |
+| [Zed](https://zed.dev) | recent stable (tested on 1.30) | Editor that hosts the extension |
+| [Node.js](https://nodejs.org) + npm | Node 18 or later | Builds and runs the language server and the `zed-sftp` CLI |
+| [rustup](https://rustup.rs) | stable toolchain | Zed compiles dev extensions with your Rust toolchain |
+| Git | any | Cloning the repository |
+| OpenSSH client (`ssh`) | any | Optional; resolves host aliases from `~/.ssh/config` |
+| `~/.local/bin` on `PATH` | - | Lets Zed and tasks find `zed-sftp-server` and `zed-sftp` |
 
-2. **Node.js** - Required for the language server (v18 or later)
-   ```bash
-   brew install node  # macOS
-   # Or download from https://nodejs.org/
-   ```
+Check them with:
 
-3. **Zed Editor** - Latest version recommended
+```bash
+node --version    # v18 or later
+npm --version
+rustup --version
+echo "$PATH" | tr ':' '\n' | grep -x "$HOME/.local/bin"
+```
+
+If the last command prints nothing, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` or `~/.zshrc`, then restart Zed.
 
 ### Install Extension
 
@@ -57,7 +63,7 @@ Once published:
 Install as a standalone dev extension (Linux/macOS):
 
 ```bash
-git clone https://github.com/andreyc0d3r/zed-sftp
+git clone https://github.com/rusadi-46/zed-sftp
 cd zed-sftp
 ./install.sh
 ```
@@ -68,6 +74,7 @@ The installer:
 - copies the extension source to `~/.local/share/zed-sftp/extension`
 - links `zed-sftp` (CLI) and `zed-sftp-server` (language server) into `~/.local/bin`
 - adds the **SFTP: …** tasks to `~/.config/zed/tasks.json`, keeping your other tasks (a backup is written to `tasks.json.bak`)
+- adds `Ctrl+Alt+U` / `Ctrl+Alt+D` shortcuts to `~/.config/zed/keymap.json` (skipped for keys you already use; pass `--no-keymap` to skip entirely)
 
 Then in Zed open Extensions, uninstall any existing copy of SFTP File Sync, click **Install Dev Extension**, and select `~/.local/share/zed-sftp/extension`. The clone is no longer needed afterwards. Re-run `./install.sh` from a newer clone to update, or `./install.sh --uninstall` to remove everything. Override the locations with `ZED_SFTP_HOME`, `ZED_SFTP_BIN`, and `ZED_CONFIG_DIR`.
 
@@ -185,41 +192,82 @@ Files outside the `site/wp-content/` directory will be ignored and won't be uplo
 
 ## 🚀 Usage
 
+### Quick Start
+
+1. Run `./install.sh` and install the dev extension from `~/.local/share/zed-sftp/extension` (see [Installation](#-installation)).
+2. Create `.zed/sftp.json` in the project root (see [Configuration](#️-configuration)).
+3. Restart Zed, or run `editor: restart language server` from the command palette.
+4. Open any file in the project and press `Ctrl+Alt+U` to upload it.
+
+To check that the server picked up your configuration, open the command palette, run `dev: open language server logs`, and select **sftp-server**. You should see `SFTP config loaded for <host>`.
+
+### Ways to Run a Transfer
+
+| Action | Shortcut | Command palette (`task: spawn`) | Editor right-click → Show Code Actions (`Ctrl+.`) |
+|--------|----------|---------------------------------|---------------------------------------------------|
+| Upload current file | `Ctrl+Alt+U` | SFTP: Upload File | SFTP: Upload File |
+| Download current file | `Ctrl+Alt+D` | SFTP: Download File | SFTP: Download File |
+| Upload current file's folder | - | SFTP: Upload Current Folder | SFTP: Upload Current Folder |
+| Download current file's folder | - | SFTP: Download Current Folder | SFTP: Download Current Folder |
+| Sync workspace to remote | - | SFTP: Sync Workspace | SFTP: Sync Workspace |
+| Reconnect | - | - | SFTP: Reconnect |
+| Switch profile (2+ profiles) | - | - | SFTP: Switch from … to … |
+
+On macOS the shortcuts are the same keys (`ctrl-alt-…`). All actions apply to the file in the **active editor**. Shortcuts only fire while the editor has focus, so the file being transferred is always the one you are looking at.
+
+Downloads overwrite the local file. Uploads overwrite the remote file. There is no confirmation prompt.
+
+**Project panel right-click is not supported.** Zed does not let extensions add items to the project panel context menu or the command palette, and tasks cannot read which file is selected in the panel. Open the file, then use a shortcut, a task, or the editor's code actions.
+
 ### Automatic Upload on Save
 
-Once configured with `"uploadOnSave": true`, files will automatically upload when you save them in Zed.
-
-### Manual Commands
-
-With a project file open, use `editor: toggle code actions` (`Cmd+.` / `Ctrl+.`) and select:
-
-- **SFTP: Upload File** - Upload current file
-- **SFTP: Download File** - Download current file
-- **SFTP: Upload Current Folder** - Upload the current file's folder
-- **SFTP: Download Current Folder** - Download the current file's folder
-- **SFTP: Sync Workspace** - Sync local workspace to remote
-- **SFTP: Reconnect** - Manually restore the connection after a network interruption
+With `"uploadOnSave": true`, every save inside the configured `context` that is not matched by `ignore` is uploaded.
 
 Dropped connections are automatically re-established and the interrupted operation is retried once. This includes connections invalidated while the computer is asleep.
 
-Zed extensions cannot currently register top-level command-palette actions or add items to the project panel's right-click menu. The code-action menu invokes the same LSP commands through Zed's supported language-server integration. In the editor, right-click and choose **Show Code Actions** to reach the same menu.
-
 ### Command Palette (Zed Tasks)
 
-`install.sh` adds tasks that call the `zed-sftp` CLI, which reads the same `.zed/sftp.json`. Open the command palette (`Ctrl+Shift+P` / `Cmd+Shift+P`), run `task: spawn`, and pick an **SFTP: …** task. To add them by hand, copy [`examples/zed-tasks.example.json`](examples/zed-tasks.example.json) to `~/.config/zed/tasks.json` (global) or `.zed/tasks.json` (per project); `zed-sftp` must be on your `PATH`.
+`install.sh` adds tasks that call the `zed-sftp` CLI, which reads the same `.zed/sftp.json`. Open the command palette (`Ctrl+Shift+P` / `Cmd+Shift+P`), run `task: spawn`, and pick an **SFTP: …** task. The task terminal stays open when a transfer fails, so you can read the error.
 
-To bind a task to a key, add this to `keymap.json`:
+To add the tasks by hand, copy [`examples/zed-tasks.example.json`](examples/zed-tasks.example.json) to `~/.config/zed/tasks.json` (global) or `.zed/tasks.json` (per project). `zed-sftp` must be on your `PATH`.
+
+### Custom Shortcuts
+
+`install.sh` binds `Ctrl+Alt+U` and `Ctrl+Alt+D`. To change or add keys, edit `~/.config/zed/keymap.json`:
 
 ```json
-{
-  "context": "Workspace",
-  "bindings": {
-    "ctrl-alt-u": ["task::Spawn", { "task_name": "SFTP: Upload File" }]
+[
+  {
+    "context": "Editor",
+    "bindings": {
+      "ctrl-alt-u": ["task::Spawn", { "task_name": "SFTP: Upload File" }],
+      "ctrl-alt-d": ["task::Spawn", { "task_name": "SFTP: Download File" }],
+      "ctrl-alt-shift-u": ["task::Spawn", { "task_name": "SFTP: Upload Current Folder" }]
+    }
   }
-}
+]
 ```
 
-CLI usage: `zed-sftp <upload|download|upload-folder|download-folder|sync> <workspace-root> [path] [--profile=name]`.
+### CLI
+
+```bash
+zed-sftp <upload|download|upload-folder|download-folder|sync> <workspace-root> [path] [--profile=name]
+
+# Examples
+zed-sftp upload ~/www/my-site ~/www/my-site/app/index.php
+zed-sftp download-folder ~/www/my-site ~/www/my-site/resources/views --profile=staging
+zed-sftp sync ~/www/my-site
+```
+
+The workspace root is the folder that contains `.zed/sftp.json`. Paths outside it are rejected. The exit code is non-zero on failure.
+
+### Uninstall
+
+```bash
+./install.sh --uninstall
+```
+
+This removes the server, the CLI, and the SFTP tasks and shortcuts. Your other tasks and keybindings are kept. Then uninstall the extension from Zed's Extensions view.
 
 ### Configuration Options
 

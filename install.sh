@@ -2,12 +2,13 @@
 # Memasang SFTP File Sync untuk Zed ke lokasi tetap agar tidak bergantung pada folder clone repo.
 #
 #   ./install.sh              pasang atau perbarui
+#   ./install.sh --no-keymap  pasang tanpa shortcut keyboard
 #   ./install.sh --uninstall  hapus semua yang dipasang
 #
 # Lokasi (bisa diubah lewat environment):
 #   ZED_SFTP_HOME  default ${XDG_DATA_HOME:-~/.local/share}/zed-sftp  (server + source extension)
 #   ZED_SFTP_BIN   default ~/.local/bin                                (zed-sftp, zed-sftp-server)
-#   ZED_CONFIG_DIR default ${XDG_CONFIG_HOME:-~/.config}/zed           (tasks.json)
+#   ZED_CONFIG_DIR default ${XDG_CONFIG_HOME:-~/.config}/zed           (tasks.json, keymap.json)
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -15,6 +16,7 @@ INSTALL_HOME="${ZED_SFTP_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/zed-sftp}"
 BIN_DIR="${ZED_SFTP_BIN:-$HOME/.local/bin}"
 ZED_CONFIG_DIR="${ZED_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/zed}"
 TASKS_FILE="$ZED_CONFIG_DIR/tasks.json"
+KEYMAP_FILE="$ZED_CONFIG_DIR/keymap.json"
 TASK_LABELS='["SFTP: Upload File","SFTP: Download File","SFTP: Upload Current Folder","SFTP: Download Current Folder","SFTP: Sync Workspace"]'
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -60,9 +62,49 @@ fs.writeFileSync(file, JSON.stringify(tasks, null, 2) + "\n");
 NODE
 }
 
+# Shortcut memanggil task lewat task::Spawn. Context "Editor" dipakai karena $ZED_FILE selalu
+# menunjuk editor aktif, bukan file yang dipilih di project panel.
+# Tombol yang sudah dipakai binding lain milik pengguna tidak ditimpa.
+update_keymap() {
+	local mode="$1"
+	[ "$mode" = remove ] && [ ! -f "$KEYMAP_FILE" ] && return 0
+	mkdir -p "$ZED_CONFIG_DIR"
+	node - "$mode" "$KEYMAP_FILE" "$INSTALL_HOME/server/dist/config.js" <<'NODE'
+const fs = require("fs");
+const [mode, file, configModule] = process.argv.slice(2);
+const wanted = { "ctrl-alt-u": "SFTP: Upload File", "ctrl-alt-d": "SFTP: Download File" };
+const isOurs = action => Array.isArray(action) && action[0] === "task::Spawn" && /^SFTP: /.test(action[1]?.task_name ?? "");
+let keymap = [];
+if (fs.existsSync(file)) {
+	const raw = fs.readFileSync(file, "utf8");
+	if (raw.trim()) {
+		keymap = fs.existsSync(configModule) ? require(configModule).parseJsonc(raw) : JSON.parse(raw);
+		if (!Array.isArray(keymap)) throw new Error(`${file} bukan array keymap`);
+	}
+	fs.copyFileSync(file, `${file}.bak`);
+}
+keymap = keymap.filter(entry => {
+	if (!entry?.bindings) return true;
+	for (const [key, action] of Object.entries(entry.bindings)) if (isOurs(action)) delete entry.bindings[key];
+	return Object.keys(entry.bindings).length > 0;
+});
+if (mode === "add") {
+	const taken = new Set(keymap.flatMap(entry => Object.keys(entry?.bindings ?? {})));
+	const bindings = {};
+	for (const [key, task] of Object.entries(wanted)) {
+		if (taken.has(key)) console.warn(`peringatan: ${key} sudah dipakai di ${file}, shortcut untuk "${task}" dilewati`);
+		else bindings[key] = ["task::Spawn", { task_name: task }];
+	}
+	if (Object.keys(bindings).length) keymap.push({ context: "Editor", bindings });
+}
+fs.writeFileSync(file, JSON.stringify(keymap, null, 2) + "\n");
+NODE
+}
+
 uninstall() {
-	need node "Dibutuhkan untuk merapikan tasks.json."
+	need node "Dibutuhkan untuk merapikan tasks.json dan keymap.json."
 	update_tasks remove
+	update_keymap remove
 	rm -f "$BIN_DIR/zed-sftp" "$BIN_DIR/zed-sftp-server"
 	rm -rf "$INSTALL_HOME"
 	echo "SFTP File Sync dihapus dari $INSTALL_HOME dan $BIN_DIR."
@@ -70,6 +112,7 @@ uninstall() {
 }
 
 install() {
+	local with_keymap="$1"
 	need node "Pasang Node.js 18 atau lebih baru."
 	need npm "Pasang npm."
 	local node_major
@@ -106,6 +149,11 @@ install() {
 	echo "==> Tambah task SFTP ke $TASKS_FILE"
 	update_tasks add
 
+	if [ "$with_keymap" = yes ]; then
+		echo "==> Tambah shortcut SFTP ke $KEYMAP_FILE"
+		update_keymap add
+	fi
+
 	case ":$PATH:" in
 		*":$BIN_DIR:"*) ;;
 		*) echo "peringatan: $BIN_DIR belum ada di PATH. Tambahkan ke profil shell agar Zed menemukan zed-sftp-server." >&2 ;;
@@ -120,14 +168,16 @@ Selesai. Langkah terakhir di Zed:
   3. Restart Zed.
 
 Pemakaian:
+  - Ctrl+Alt+U / Ctrl+Alt+D: upload / download file yang sedang dibuka
   - Ctrl+Shift+P > "task: spawn" > SFTP: Upload File / Download File / ...
   - Ctrl+. atau klik kanan di editor > Show Code Actions > SFTP: ...
 EOF
 }
 
 case "${1:-}" in
-	"") install ;;
+	"") install yes ;;
+	--no-keymap) install no ;;
 	--uninstall) uninstall ;;
-	-h|--help) sed -n '2,10p' "$0" ;;
+	-h|--help) sed -n '2,11p' "$0" ;;
 	*) die "opsi tidak dikenal: $1 (pakai --help)" ;;
 esac
