@@ -185,6 +185,9 @@ class ConfigManager {
                 throw new Error("One of password, privateKeyPath, or agent must be provided");
             }
             (_a = this.config).protocol ?? (_a.protocol = "sftp");
+            if (this.config.protocol !== "sftp") {
+                throw new Error(`Protocol "${this.config.protocol}" is not supported yet; only "sftp" is available`);
+            }
             // Set default local path
             if (!this.config.localPath) {
                 this.config.localPath = this.workspaceFolder;
@@ -225,8 +228,10 @@ class ConfigManager {
             }
             const matchesPattern = (0, minimatch_1.minimatch)(relativePath, normalizedPattern, { dot: true });
             const matchesDirectoryContents = (0, minimatch_1.minimatch)(relativePath, `${normalizedPattern}/**`, { dot: true });
+            // Seperti .gitignore, pola tanpa "/" berlaku di kedalaman mana pun (mis. "*.log").
             const matchesNestedDirectory = !normalizedPattern.includes("/") &&
-                (0, minimatch_1.minimatch)(relativePath, `**/${normalizedPattern}/**`, { dot: true });
+                ((0, minimatch_1.minimatch)(relativePath, `**/${normalizedPattern}`, { dot: true }) ||
+                    (0, minimatch_1.minimatch)(relativePath, `**/${normalizedPattern}/**`, { dot: true }));
             if (matchesPattern || matchesDirectoryContents || matchesNestedDirectory) {
                 return true;
             }

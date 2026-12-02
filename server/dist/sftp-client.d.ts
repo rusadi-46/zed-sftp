@@ -18,8 +18,11 @@ export declare class SftpClient {
     private executeWithReconnect;
     reconnect(): Promise<void>;
     private resetConnection;
+    private localFilter;
+    private remoteFilter;
     uploadFile(localPath: string): Promise<void>;
     downloadFile(localPath: string): Promise<void>;
+    downloadRemoteCopy(localPath: string, targetPath: string): Promise<void>;
     uploadFolder(localFolderPath: string): Promise<void>;
     downloadFolder(localFolderPath: string): Promise<void>;
     syncFolder(localFolderPath: string): Promise<void>;

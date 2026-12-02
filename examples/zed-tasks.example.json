@@ -7,8 +7,7 @@
     "reveal": "no_focus",
     "hide": "on_success",
     "tags": [
-      "sftp",
-      "upload"
+      "sftp"
     ]
   },
   {
@@ -16,11 +15,21 @@
     "command": "zed-sftp download \"$ZED_WORKTREE_ROOT\" \"$ZED_FILE\"",
     "use_new_terminal": false,
     "allow_concurrent_runs": false,
+    "reveal": "always",
+    "hide": "on_success",
+    "tags": [
+      "sftp"
+    ]
+  },
+  {
+    "label": "SFTP: Diff File with Remote",
+    "command": "zed-sftp diff \"$ZED_WORKTREE_ROOT\" \"$ZED_FILE\"",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
     "reveal": "no_focus",
     "hide": "on_success",
     "tags": [
-      "sftp",
-      "download"
+      "sftp"
     ]
   },
   {
@@ -31,8 +40,7 @@
     "reveal": "no_focus",
     "hide": "on_success",
     "tags": [
-      "sftp",
-      "upload"
+      "sftp"
     ]
   },
   {
@@ -40,11 +48,10 @@
     "command": "zed-sftp download-folder \"$ZED_WORKTREE_ROOT\" \"$ZED_DIRNAME\"",
     "use_new_terminal": false,
     "allow_concurrent_runs": false,
-    "reveal": "no_focus",
+    "reveal": "always",
     "hide": "on_success",
     "tags": [
-      "sftp",
-      "download"
+      "sftp"
     ]
   },
   {
@@ -55,8 +62,7 @@
     "reveal": "no_focus",
     "hide": "on_success",
     "tags": [
-      "sftp",
-      "sync"
+      "sftp"
     ]
   }
 ]

@@ -119,3 +119,37 @@ test("ignore rules cover directory contents and the loaded config", async (t) =>
   assert.equal(manager.shouldIgnore(path.join(workspace, "node_modules", "package", "index.js")), true);
   assert.equal(manager.shouldIgnore(path.join(workspace, "src", "index.js")), false);
 });
+
+test("ignore patterns without a slash match at any depth", async (t) => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "zed-sftp-ignore-depth-"));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(workspace, ".zed"));
+  fs.writeFileSync(
+    path.join(workspace, ".zed", "sftp.json"),
+    JSON.stringify({ host: "h", username: "u", password: "p", remotePath: "/r", ignore: ["*.log", "build/cache"] }),
+  );
+  const manager = new ConfigManager(workspace);
+  await manager.loadConfig();
+
+  assert.equal(manager.shouldIgnore(path.join(workspace, "storage", "logs", "laravel.log")), true);
+  assert.equal(manager.shouldIgnore(path.join(workspace, "build", "cache", "a.js")), true);
+  assert.equal(manager.shouldIgnore(path.join(workspace, "src", "build", "cache", "a.js")), false);
+  assert.equal(manager.shouldIgnore(path.join(workspace, "storage", "logs", "laravel.php")), false);
+});
+
+test("FTP and FTPS configurations are rejected instead of silently using SFTP", async (t) => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "zed-sftp-protocol-"));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(workspace, ".zed"));
+  const write = (protocol) => fs.writeFileSync(
+    path.join(workspace, ".zed", "sftp.json"),
+    JSON.stringify({ protocol, host: "h", username: "u", password: "p", remotePath: "/r" }),
+  );
+
+  for (const protocol of ["ftp", "ftps"]) {
+    write(protocol);
+    await assert.rejects(new ConfigManager(workspace).loadConfig(), /Protocol "ftp(s)?" is not supported yet/);
+  }
+  write("sftp");
+  assert.equal((await new ConfigManager(workspace).loadConfig()).protocol, "sftp");
+});

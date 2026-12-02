@@ -212,6 +212,9 @@ export class ConfigManager {
 			}
 
 			this.config.protocol ??= "sftp";
+			if (this.config.protocol !== "sftp") {
+				throw new Error(`Protocol "${this.config.protocol}" is not supported yet; only "sftp" is available`);
+			}
 
 			// Set default local path
 			if (!this.config.localPath) {
@@ -259,9 +262,11 @@ export class ConfigManager {
 
 			const matchesPattern = minimatch(relativePath, normalizedPattern, { dot: true });
 			const matchesDirectoryContents = minimatch(relativePath, `${normalizedPattern}/**`, { dot: true });
+			// Seperti .gitignore, pola tanpa "/" berlaku di kedalaman mana pun (mis. "*.log").
 			const matchesNestedDirectory =
 				!normalizedPattern.includes("/") &&
-				minimatch(relativePath, `**/${normalizedPattern}/**`, { dot: true });
+				(minimatch(relativePath, `**/${normalizedPattern}`, { dot: true }) ||
+					minimatch(relativePath, `**/${normalizedPattern}/**`, { dot: true }));
 
 			if (matchesPattern || matchesDirectoryContents || matchesNestedDirectory) {
 				return true;

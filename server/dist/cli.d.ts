@@ -1,13 +1,20 @@
 #!/usr/bin/env node
-declare const COMMANDS: readonly ["upload", "download", "upload-folder", "download-folder", "sync"];
+import { OpenDiff } from "./diff";
+declare const COMMANDS: readonly ["upload", "download", "upload-folder", "download-folder", "diff", "sync"];
 type CliCommand = typeof COMMANDS[number];
 export interface CliArgs {
     command: CliCommand;
     workspaceRoot: string;
     target: string;
     profile?: string;
+    yes: boolean;
+}
+export interface RunOptions {
+    confirm?: (question: string) => Promise<boolean>;
+    openDiff?: OpenDiff;
 }
 export declare function parseArgs(argv: string[]): CliArgs;
-export declare function run(args: CliArgs): Promise<void>;
+export declare function promptYesNo(question: string): Promise<boolean>;
+export declare function run(args: CliArgs, options?: RunOptions): Promise<void>;
 export {};
 //# sourceMappingURL=cli.d.ts.map

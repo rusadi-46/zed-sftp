@@ -6,7 +6,7 @@ const { spawn } = require("node:child_process");
 const test = require("node:test");
 const { pathToFileURL } = require("node:url");
 
-function startServer() {
+function startServer({ onRequest = () => null } = {}) {
   const child = spawn(process.execPath, [path.join(__dirname, "..", "dist", "index.js"), "--stdio"], {
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -42,6 +42,12 @@ function startServer() {
 
       const message = JSON.parse(buffer.subarray(headerEnd + 4, messageEnd).toString("utf8"));
       buffer = buffer.subarray(messageEnd);
+
+      if (message.method && message.id !== undefined) {
+        // Request dari server ke klien, mis. window/showMessageRequest.
+        Promise.resolve(onRequest(message)).then((result) => send({ id: message.id, result }));
+        continue;
+      }
 
       if (message.id !== undefined && pending.has(message.id)) {
         const { resolve, reject, timeout } = pending.get(message.id);
@@ -114,6 +120,7 @@ test("LSP initializes from rootUri and returns executable SFTP code actions", as
     "sftp.sync",
     "sftp.uploadFolder",
     "sftp.downloadFolder",
+    "sftp.diff",
     "sftp.reconnect",
     "sftp.switchProfile",
   ]);
@@ -138,6 +145,7 @@ test("LSP initializes from rootUri and returns executable SFTP code actions", as
     [
       "sftp.upload",
       "sftp.download",
+      "sftp.diff",
       "sftp.uploadFolder",
       "sftp.downloadFolder",
       "sftp.sync",
@@ -163,6 +171,59 @@ test("LSP initializes from rootUri and returns executable SFTP code actions", as
   assert.ok(prodActions.some(action => action.command === "sftp.upload"));
   assert.equal(prodActions.at(-1).title, "SFTP: Switch from prod to dev");
   assert.equal(fs.readFileSync(configPath, "utf8"), content);
+
+  await server.request("shutdown");
+  server.send({ method: "exit" });
+});
+
+test("download commands ask before overwriting and stop when the user cancels", async (t) => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "zed-sftp-confirm-"));
+  fs.mkdirSync(path.join(workspace, ".zed"));
+  // Port 1 di localhost ditolak seketika, jadi download yang benar-benar berjalan langsung gagal.
+  fs.writeFileSync(
+    path.join(workspace, ".zed", "sftp.json"),
+    JSON.stringify({ host: "127.0.0.1", port: 1, username: "u", password: "p", remotePath: "/r", connectTimeout: 1500 }),
+  );
+  const filePath = path.join(workspace, "index.php");
+  fs.writeFileSync(filePath, "local");
+
+  let answer = { title: "Cancel" };
+  const messages = [];
+  const server = startServer({
+    onRequest: (message) => {
+      if (message.method !== "window/showMessageRequest") return null;
+      messages.push(message.params);
+      return /^Download/.test(message.params.message) ? answer : null;
+    },
+  });
+  // vscode-languageserver juga mengirim showErrorMessage sebagai showMessageRequest.
+  const prompts = () => messages.filter((m) => /^Download/.test(m.message));
+  const failures = () => messages.filter((m) => /^Command failed/.test(m.message));
+  t.after(() => {
+    server.child.kill();
+    fs.rmSync(workspace, { recursive: true, force: true });
+  });
+
+  await server.request("initialize", { processId: null, rootUri: pathToFileURL(workspace).href, capabilities: {} });
+  server.send({ method: "initialized", params: {} });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  await server.request("workspace/executeCommand", { command: "sftp.download", arguments: [filePath] });
+  assert.equal(prompts().length, 1);
+  assert.match(prompts()[0].message, /Download file "index.php".*overwritten/);
+  assert.deepEqual(prompts()[0].actions.map((action) => action.title), ["Download", "Cancel"]);
+  assert.equal(fs.readFileSync(filePath, "utf8"), "local");
+  assert.equal(failures().length, 0);
+
+  answer = { title: "Download" };
+  await server.request("workspace/executeCommand", { command: "sftp.downloadFolder", arguments: [workspace] });
+  assert.equal(prompts().length, 2);
+  assert.match(prompts()[1].message, /Download folder/);
+  assert.equal(failures().length, 1, "a confirmed download must reach the transfer");
+
+  await server.request("workspace/executeCommand", { command: "sftp.upload", arguments: [filePath] });
+  assert.equal(prompts().length, 2, "uploads must not prompt");
+  assert.equal(failures().length, 2);
 
   await server.request("shutdown");
   server.send({ method: "exit" });

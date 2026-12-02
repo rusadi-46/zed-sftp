@@ -41,6 +41,7 @@ test("manual SFTP actions invoke advertised commands with local paths", () => {
     [
       { title: "SFTP: Upload File", command: "sftp.upload" },
       { title: "SFTP: Download File", command: "sftp.download" },
+      { title: "SFTP: Diff with Remote", command: "sftp.diff" },
       { title: "SFTP: Upload Current Folder", command: "sftp.uploadFolder" },
       { title: "SFTP: Download Current Folder", command: "sftp.downloadFolder" },
       { title: "SFTP: Sync Workspace", command: "sftp.sync" },
@@ -48,6 +49,7 @@ test("manual SFTP actions invoke advertised commands with local paths", () => {
     ],
   );
   assert.equal(actions[0].arguments[0], filePath);
-  assert.equal(actions[2].arguments[0], path.dirname(filePath));
+  assert.equal(actions[2].arguments[0], filePath);
+  assert.equal(actions[3].arguments[0], path.dirname(filePath));
   assert.equal(commandArgumentToPath(pathToFileURL(filePath).href), filePath);
 });

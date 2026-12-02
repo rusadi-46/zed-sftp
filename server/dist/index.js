@@ -40,6 +40,7 @@ const sftp_client_1 = require("./sftp-client");
 const config_1 = require("./config");
 const commands_1 = require("./commands");
 const workspace_1 = require("./workspace");
+const diff_1 = require("./diff");
 // Add error handlers
 process.on("uncaughtException", (error) => {
     console.error("Uncaught Exception:", error);
@@ -195,8 +196,29 @@ connection.onCodeAction((params) => inOrder(async () => {
         return [];
     }
 }));
-// Handle commands
-connection.onExecuteCommand((params) => inOrder(async () => {
+// Download menimpa file lokal, jadi minta konfirmasi dulu. Ini sengaja di luar inOrder:
+// menunggu jawaban pengguna tidak boleh menahan upload-on-save yang mengantre.
+async function confirmDownload(params) {
+    const kind = params.command === "sftp.download" ? "file" : params.command === "sftp.downloadFolder" ? "folder" : null;
+    if (!kind)
+        return true;
+    let target;
+    try {
+        target = (0, workspace_1.commandArgumentToPath)(params.arguments?.[0]);
+    }
+    catch {
+        // Argumen tidak valid tetap diteruskan agar runCommand melaporkan error-nya.
+        return true;
+    }
+    const choice = await connection.window.showWarningMessage(`Download ${kind} "${path.basename(target)}" from the server? Local changes will be overwritten.`, { title: "Download" }, { title: "Cancel" });
+    return choice?.title === "Download";
+}
+connection.onExecuteCommand(async (params) => {
+    if (!(await confirmDownload(params)))
+        return;
+    return inOrder(() => runCommand(params));
+});
+async function runCommand(params) {
     if (!configManager) {
         connection.window.showErrorMessage("SFTP not configured");
         return;
@@ -244,6 +266,9 @@ connection.onExecuteCommand((params) => inOrder(async () => {
                 await client.downloadFolder(downloadFolderPath);
                 connection.window.showInformationMessage(`Downloaded folder: ${path.basename(downloadFolderPath)}`);
                 break;
+            case "sftp.diff":
+                await (0, diff_1.diffWithRemote)(client, (0, workspace_1.commandArgumentToPath)(params.arguments?.[0]));
+                break;
             case "sftp.reconnect":
                 await client.reconnect();
                 connection.window.showInformationMessage("SFTP connection restored");
@@ -256,7 +281,7 @@ connection.onExecuteCommand((params) => inOrder(async () => {
         connection.console.error(`Command failed: ${error}`);
         connection.window.showErrorMessage(`Command failed: ${error}`);
     }
-}));
+}
 // Make the text document manager listen on the connection
 documents.listen(connection);
 // Listen on the connection

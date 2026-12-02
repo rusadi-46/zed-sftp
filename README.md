@@ -11,7 +11,9 @@ SFTP File Sync is a Zed extension for SFTP/FTP file synchronization, inspired by
 - **Manual Upload/Download** - Upload or download files and folders on demand
 - **Sync Folders** - Synchronize entire directories between local and remote
 - **Multiple Profiles** - Support for multiple server configurations
-- **Ignore Patterns** - Exclude files and folders from sync (like .git, node_modules)
+- **Ignore Patterns** - Exclude files and folders from uploads, downloads, and sync (like .git, node_modules)
+- **Diff with Remote** - Compare the local file with the server copy in Zed's diff view
+- **Download Confirmation** - Asks before a download overwrites local files
 - **SSH Agent Authentication** - Use keys loaded into `ssh-agent` without storing passphrases
 - **SSH Key Authentication** - Secure authentication with SSH keys
 - **Password Authentication** - Support for password-based authentication
@@ -217,6 +219,7 @@ To check that the server picked up your configuration, open the command palette,
 |--------|----------|---------------------------------|---------------------------------------------------|
 | Upload current file | `Ctrl+Alt+U` | SFTP: Upload File | SFTP: Upload File |
 | Download current file | `Ctrl+Alt+D` | SFTP: Download File | SFTP: Download File |
+| Diff current file with remote | - | SFTP: Diff File with Remote | SFTP: Diff with Remote |
 | Upload current file's folder | - | SFTP: Upload Current Folder | SFTP: Upload Current Folder |
 | Download current file's folder | - | SFTP: Download Current Folder | SFTP: Download Current Folder |
 | Sync workspace to remote | - | SFTP: Sync Workspace | SFTP: Sync Workspace |
@@ -225,7 +228,11 @@ To check that the server picked up your configuration, open the command palette,
 
 On macOS the shortcuts are the same keys (`ctrl-alt-…`). All actions apply to the file in the **active editor**. Shortcuts only fire while the editor has focus, so the file being transferred is always the one you are looking at.
 
-Downloads overwrite the local file. Uploads overwrite the remote file. There is no confirmation prompt.
+Downloads ask for confirmation before overwriting local files: a **Download / Cancel** prompt from code actions, or a `y/N` question in the task terminal. Uploads overwrite the remote file without asking.
+
+**Diff with Remote** downloads the server copy to a temporary folder and opens it next to your local file with `zed --diff`. It needs the Zed CLI (`zed`) on your `PATH`; if it is missing, run `cli: install cli binary` from the command palette.
+
+Folder uploads, folder downloads, and Sync Workspace skip everything matched by `ignore`, plus `.git`, `node_modules`, and the SFTP config file itself. Patterns without a `/` (for example `*.log`) match at any depth, like `.gitignore`.
 
 **Project panel right-click is not supported.** Zed does not let extensions add items to the project panel context menu or the command palette, and tasks cannot read which file is selected in the panel. Open the file, then use a shortcut, a task, or the editor's code actions.
 
@@ -261,15 +268,18 @@ To add the tasks by hand, copy [`examples/zed-tasks.example.json`](examples/zed-
 ### CLI
 
 ```bash
-zed-sftp <upload|download|upload-folder|download-folder|sync> <workspace-root> [path] [--profile=name]
+zed-sftp <upload|download|upload-folder|download-folder|diff|sync> <workspace-root> [path] [--profile=name] [--yes]
 
 # Examples
 zed-sftp upload ~/www/my-site ~/www/my-site/app/index.php
-zed-sftp download-folder ~/www/my-site ~/www/my-site/resources/views --profile=staging
+zed-sftp diff ~/www/my-site ~/www/my-site/app/index.php
+zed-sftp download-folder ~/www/my-site ~/www/my-site/resources/views --profile=staging --yes
 zed-sftp sync ~/www/my-site
 ```
 
 The workspace root is the folder that contains `.zed/sftp.json`. Paths outside it are rejected. The exit code is non-zero on failure.
+
+`download` and `download-folder` ask `y/N` before overwriting. In scripts or other non-interactive shells they refuse to run unless you pass `--yes`.
 
 ### Uninstall
 
@@ -284,7 +294,7 @@ This removes the server, the CLI, and the SFTP tasks and shortcuts. Your other t
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `name` | string | - | Connection name |
-| `protocol` | string | `sftp` | Protocol: `sftp`, `ftp`, or `ftps` |
+| `protocol` | string | `sftp` | Only `sftp` is supported. `ftp` and `ftps` are rejected with an error until FTP support lands. |
 | `host` | string | **required** | Server hostname |
 | `port` | number | `22` | Server port |
 | `username` | string | **required** | Username |
@@ -296,7 +306,7 @@ This removes the server, the CLI, and the SFTP tasks and shortcuts. Your other t
 | `localPath` | string | workspace | Local directory path |
 | `context` | string | - | Local subdirectory to use as root (e.g., `"site/wp-content/"`) |
 | `uploadOnSave` | boolean | `false` | Auto-upload on save |
-| `ignore` | string[] | `[]` | Ignore patterns (glob) |
+| `ignore` | string[] | `[]` | Ignore patterns (glob). Patterns without `/` match at any depth |
 | `concurrency` | number | `4` | Max concurrent transfers |
 | `connectTimeout` | number | `10000` | Connection timeout (ms) |
 | `keepalive` | number | `0` | SSH keepalive interval in milliseconds (`0` disables keepalives) |
@@ -367,7 +377,7 @@ This removes the server, the CLI, and the SFTP tasks and shortcuts. Your other t
 | Multiple Profiles | ✅ | ✅ | Implemented |
 | Ignore Patterns | ✅ | ✅ | Implemented |
 | Remote Explorer | ✅ | ❌ | Planned |
-| Diff with Remote | ✅ | ❌ | Planned |
+| Diff with Remote | ✅ | ✅ | Implemented (file) |
 | FTP/FTPS | ✅ | ❌ | Planned |
 | File Watcher | ✅ | ⚠️ | Partial (save only) |
 
@@ -535,7 +545,7 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for detailed development instructions.
 ## 🗺️ Roadmap
 
 - [ ] Remote file explorer
-- [ ] Diff with remote files
+- [x] Diff with remote files
 - [ ] FTP/FTPS protocol support
 - [ ] File system watcher (beyond save events)
 - [ ] Progress indicators

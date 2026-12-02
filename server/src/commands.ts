@@ -7,6 +7,7 @@ export const SFTP_COMMANDS = [
 	"sftp.sync",
 	"sftp.uploadFolder",
 	"sftp.downloadFolder",
+	"sftp.diff",
 	"sftp.reconnect",
 	"sftp.switchProfile",
 ] as const;
@@ -23,6 +24,11 @@ export function createSftpCodeActions(filePath: string): Command[] {
 		{
 			title: "SFTP: Download File",
 			command: "sftp.download",
+			arguments: [filePath],
+		},
+		{
+			title: "SFTP: Diff with Remote",
+			command: "sftp.diff",
 			arguments: [filePath],
 		},
 		{

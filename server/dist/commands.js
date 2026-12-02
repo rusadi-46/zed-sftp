@@ -43,6 +43,7 @@ exports.SFTP_COMMANDS = [
     "sftp.sync",
     "sftp.uploadFolder",
     "sftp.downloadFolder",
+    "sftp.diff",
     "sftp.reconnect",
     "sftp.switchProfile",
 ];
@@ -57,6 +58,11 @@ function createSftpCodeActions(filePath) {
         {
             title: "SFTP: Download File",
             command: "sftp.download",
+            arguments: [filePath],
+        },
+        {
+            title: "SFTP: Diff with Remote",
+            command: "sftp.diff",
             arguments: [filePath],
         },
         {

@@ -35,22 +35,29 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.parseArgs = parseArgs;
+exports.promptYesNo = promptYesNo;
 exports.run = run;
 const path = __importStar(require("path"));
+const readline = __importStar(require("readline"));
 const config_1 = require("./config");
 const sftp_client_1 = require("./sftp-client");
+const diff_1 = require("./diff");
 // Zed extension tidak bisa menambah item ke command palette atau context menu,
 // jadi CLI ini dipanggil lewat Zed Tasks (`task: spawn`) memakai $ZED_WORKTREE_ROOT dan $ZED_FILE.
-const USAGE = "Usage: zed-sftp <upload|download|upload-folder|download-folder|sync> <workspace-root> [path] [--profile=name]";
-const COMMANDS = ["upload", "download", "upload-folder", "download-folder", "sync"];
+const USAGE = "Usage: zed-sftp <upload|download|upload-folder|download-folder|diff|sync> <workspace-root> [path] [--profile=name] [--yes]";
+const COMMANDS = ["upload", "download", "upload-folder", "download-folder", "diff", "sync"];
 function parseArgs(argv) {
     const positional = argv.filter(arg => !arg.startsWith("--"));
     let profile;
+    let yes = false;
     for (const option of argv.filter(arg => arg.startsWith("--"))) {
         const match = /^--profile=(.+)$/.exec(option);
-        if (!match)
+        if (option === "--yes")
+            yes = true;
+        else if (match)
+            profile = match[1];
+        else
             throw new Error(`Unknown option: ${option}`);
-        profile = match[1];
     }
     const [command, root, target] = positional;
     if (!COMMANDS.includes(command))
@@ -65,13 +72,32 @@ function parseArgs(argv) {
     if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
         throw new Error(`Path is outside the workspace: ${resolvedTarget}`);
     }
-    return { command: command, workspaceRoot, target: resolvedTarget, profile };
+    return { command: command, workspaceRoot, target: resolvedTarget, profile, yes };
 }
-async function run(args) {
+// Tanpa terminal interaktif tidak ada yang bisa menjawab, jadi download ditolak kecuali memakai --yes.
+function promptYesNo(question) {
+    if (!process.stdin.isTTY) {
+        return Promise.reject(new Error("Download overwrites local files; pass --yes to confirm in non-interactive mode"));
+    }
+    const prompt = readline.createInterface({ input: process.stdin, output: process.stdout });
+    return new Promise(resolve => prompt.question(`${question} [y/N] `, answer => {
+        prompt.close();
+        resolve(/^y(es)?$/i.test(answer.trim()));
+    }));
+}
+async function run(args, options = {}) {
     const configManager = new config_1.ConfigManager(args.workspaceRoot);
     const config = await configManager.loadConfig(args.profile);
     if (!config)
         throw new Error(`No SFTP config found in ${args.workspaceRoot}`);
+    if ((args.command === "download" || args.command === "download-folder") && !args.yes) {
+        const kind = args.command === "download" ? "file" : "folder";
+        const confirm = options.confirm ?? promptYesNo;
+        if (!(await confirm(`Download ${kind} "${path.relative(args.workspaceRoot, args.target) || "."}" from the server? Local changes will be overwritten.`))) {
+            console.log("Download cancelled");
+            return;
+        }
+    }
     // SftpClient hanya memakai connection.console untuk logging.
     const logger = { console: { log: console.log, warn: console.warn } };
     const client = new sftp_client_1.SftpClient(config, logger, configManager);
@@ -88,6 +114,9 @@ async function run(args) {
                 break;
             case "download-folder":
                 await client.downloadFolder(args.target);
+                break;
+            case "diff":
+                await (0, diff_1.diffWithRemote)(client, args.target, options.openDiff);
                 break;
             case "sync":
                 await client.syncFolder(args.workspaceRoot);

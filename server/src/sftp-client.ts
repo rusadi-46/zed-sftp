@@ -219,6 +219,19 @@ export class SftpClient {
     await this.connect();
   }
 
+  // Folder transfer harus memakai pola ignore yang sama dengan upload-on-save; tanpa filter ini
+  // .git, node_modules, dan .zed/sftp.json (bisa berisi password) ikut terkirim ke server.
+  private localFilter(): (localPath: string) => boolean {
+    return (localPath) => !this.configManager.shouldIgnore(localPath);
+  }
+
+  private remoteFilter(remoteRoot: string, localRoot: string): (remotePath: string) => boolean {
+    return (remotePath) => {
+      const relative = path.posix.relative(remoteRoot, remotePath);
+      return !this.configManager.shouldIgnore(path.join(localRoot, ...relative.split('/')));
+    };
+  }
+
   async uploadFile(localPath: string): Promise<void> {
     try {
       // Use ConfigManager to get remote path (respects context setting)
@@ -268,6 +281,20 @@ export class SftpClient {
     }
   }
 
+  // Mengunduh versi remote ke lokasi lain tanpa menyentuh file lokal; dipakai untuk diff.
+  async downloadRemoteCopy(localPath: string, targetPath: string): Promise<void> {
+    const remotePath = this.configManager.getRemotePath(localPath);
+    if (!remotePath) {
+      throw new Error(`File is outside context path: ${localPath}`);
+    }
+
+    try {
+      await this.executeWithReconnect('remote copy download', (client) => client.get(remotePath, targetPath));
+    } catch (error) {
+      throw new Error(`Failed to download remote copy of ${remotePath}: ${error}`);
+    }
+  }
+
   async uploadFolder(localFolderPath: string): Promise<void> {
     try {
       const remoteFolderPath = this.configManager.getRemotePath(localFolderPath);
@@ -279,7 +306,7 @@ export class SftpClient {
 
       // Upload directory recursively
       await this.executeWithReconnect('folder upload', (client) =>
-        client.uploadDir(localFolderPath, remoteFolderPath),
+        client.uploadDir(localFolderPath, remoteFolderPath, { filter: this.localFilter() }),
       );
       this.connection.console.log(`Uploaded folder: ${localFolderPath} -> ${remoteFolderPath}`);
     } catch (error) {
@@ -303,7 +330,9 @@ export class SftpClient {
 
       // Download directory recursively
       await this.executeWithReconnect('folder download', (client) =>
-        client.downloadDir(remoteFolderPath, localFolderPath),
+        client.downloadDir(remoteFolderPath, localFolderPath, {
+          filter: this.remoteFilter(remoteFolderPath, localFolderPath),
+        }),
       );
       this.connection.console.log(`Downloaded folder: ${remoteFolderPath} -> ${localFolderPath}`);
     } catch (error) {
@@ -322,7 +351,7 @@ export class SftpClient {
 
       // Upload directory (this will sync local to remote)
       await this.executeWithReconnect('folder sync', (client) =>
-        client.uploadDir(localFolderPath, remoteFolderPath),
+        client.uploadDir(localFolderPath, remoteFolderPath, { filter: this.localFilter() }),
       );
       this.connection.console.log(`Synced folder: ${localFolderPath} -> ${remoteFolderPath}`);
     } catch (error) {

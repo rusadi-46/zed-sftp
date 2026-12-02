@@ -227,3 +227,52 @@ test("uses the literal endpoint when OpenSSH is unavailable", async (t) => {
   };
   await client.reconnect();
 });
+
+async function createWorkspaceClient(t, config = {}) {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const { ConfigManager } = require("../dist/config");
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "zed-sftp-filter-"));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(workspace, ".zed"));
+  fs.writeFileSync(
+    path.join(workspace, ".zed", "sftp.json"),
+    JSON.stringify({ host: "example.com", username: "deploy", password: "secret", remotePath: "/srv/app", ignore: ["*.log"], ...config }),
+  );
+  const configManager = new ConfigManager(workspace);
+  const loaded = await configManager.loadConfig();
+  const connection = { console: { log() {}, warn() {} } };
+  const client = new SftpClient(loaded, connection, configManager);
+  const transport = client.client;
+  transport.connect = async () => {};
+  return { client, transport, workspace };
+}
+
+test("folder upload and sync skip ignored paths, including the SFTP config", async (t) => {
+  const { client, transport, workspace } = await createWorkspaceClient(t);
+  const filters = [];
+  transport.uploadDir = async (_src, _dst, options) => { filters.push(options.filter); };
+
+  await client.uploadFolder(workspace);
+  await client.syncFolder(workspace);
+
+  assert.equal(filters.length, 2);
+  for (const filter of filters) {
+    assert.equal(filter(path.join(workspace, ".zed", "sftp.json"), false), false);
+    assert.equal(filter(path.join(workspace, ".git"), true), false);
+    assert.equal(filter(path.join(workspace, "storage", "debug.log"), false), false);
+    assert.equal(filter(path.join(workspace, "app", "index.php"), false), true);
+  }
+});
+
+test("folder download maps remote paths onto local ignore rules", async (t) => {
+  const { client, transport, workspace } = await createWorkspaceClient(t);
+  let filter;
+  transport.downloadDir = async (_src, _dst, options) => { filter = options.filter; };
+
+  await client.downloadFolder(path.join(workspace, "app"));
+
+  assert.equal(filter("/srv/app/app/node_modules", true), false);
+  assert.equal(filter("/srv/app/app/error.log", false), false);
+  assert.equal(filter("/srv/app/app/Http/Kernel.php", false), true);
+});
