@@ -15,6 +15,7 @@ SFTP File Sync is a Zed extension for SFTP/FTP file synchronization, inspired by
 - **Multiple Profiles** - Support for multiple server configurations
 - **Ignore Patterns** - Exclude files and folders from uploads, downloads, and sync (like .git, node_modules)
 - **Diff with Remote** - Compare the local file with the server copy in Zed's diff view
+- **Remote Explorer** - Browse the server in the task terminal and open, download, upload, diff, or delete files from there
 - **Download Confirmation** - Asks before a download overwrites local files
 - **SSH Agent Authentication** - Use keys loaded into `ssh-agent` without storing passphrases
 - **SSH Key Authentication** - Secure authentication with SSH keys
@@ -307,6 +308,33 @@ Upload on save only covers files saved in Zed. To also react to changes made out
 - `ignore` patterns apply, and existing files are not uploaded when the watcher starts.
 - The watcher restarts when you switch profiles. Restart the language server after editing `watcher` in `sftp.json`.
 
+### Remote Explorer
+
+Zed extensions cannot add side panels, so the explorer runs in the task terminal. Run `task: spawn` → **SFTP: Browse Remote**, or `zed-sftp browse <workspace-root>` in any terminal.
+
+```text
+SFTP example.com  /var/www/html/app
+──────────────────────────────────────────
+  ../
+> Http/                           dir
+  Kernel.php          4.2 KB  2026-11-30 08:00
+──────────────────────────────────────────
+```
+
+| Key | Action |
+|---|---|
+| `↑` `↓` / `j` `k`, `PgUp` `PgDn`, `Home` `End` | Move |
+| `Enter` / `→` / `l` | Open a folder, or download a file and open it in Zed |
+| `←` / `h` / `Backspace` | Parent folder (stops at `remotePath`) |
+| `d` | Diff the local file with the server copy |
+| `D` | Download the file or folder without opening it |
+| `u` | Upload the local copy of the selected entry |
+| `x` | Delete the remote file (the local file is kept) |
+| `r` | Refresh |
+| `q` / `Esc` / `Ctrl+C` | Quit |
+
+Files land at the matching path under `context`, so they work with upload on save right away. Overwriting a local file, downloading a folder, and deleting always ask `y/N`. Entries matched by `ignore` are marked `(ignored)` and cannot be transferred. Opening files needs the `zed` CLI on your `PATH` (`cli: install cli binary`). Folders cannot be deleted from the explorer.
+
 ### Command Palette (Zed Tasks)
 
 `install.sh` adds tasks that call the `zed-sftp` CLI, which reads the same `.zed/sftp.json`. Open the command palette (`Ctrl+Shift+P` / `Cmd+Shift+P`), run `task: spawn`, and pick an **SFTP: …** task. The task terminal stays open when a transfer fails, so you can read the error.
@@ -333,7 +361,7 @@ To add the tasks by hand, copy [`examples/zed-tasks.example.json`](examples/zed-
 ### CLI
 
 ```bash
-zed-sftp <upload|download|upload-folder|download-folder|diff|delete-remote|sync|sync-remote> <workspace-root> [path] [--profile=name] [--yes]
+zed-sftp <upload|download|upload-folder|download-folder|diff|delete-remote|sync|sync-remote|browse> <workspace-root> [path] [--profile=name] [--yes]
 
 # Examples
 zed-sftp upload ~/www/my-site ~/www/my-site/app/index.php
@@ -341,6 +369,7 @@ zed-sftp diff ~/www/my-site ~/www/my-site/app/index.php
 zed-sftp sync-remote ~/www/my-site --yes
 zed-sftp download-folder ~/www/my-site ~/www/my-site/resources/views --profile=staging --yes
 zed-sftp sync ~/www/my-site
+zed-sftp browse ~/www/my-site ~/www/my-site/app   # start in the remote copy of app/
 ```
 
 The workspace root is the folder that contains `.zed/sftp.json`. Paths outside it are rejected. The exit code is non-zero on failure.
@@ -448,7 +477,7 @@ This removes the server, the CLI, and the SFTP tasks and shortcuts. Your other t
 | Password Auth | ✅ | ✅ | Implemented |
 | Multiple Profiles | ✅ | ✅ | Implemented |
 | Ignore Patterns | ✅ | ✅ | Implemented |
-| Remote Explorer | ✅ | ❌ | Planned |
+| Remote Explorer | ✅ | ✅ | Implemented (terminal) |
 | Diff with Remote | ✅ | ✅ | Implemented (file) |
 | FTP/FTPS | ✅ | ✅ | Implemented |
 | File Watcher | ✅ | ✅ | Implemented (opt-in) |
@@ -616,7 +645,7 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for detailed development instructions.
 
 ## 🗺️ Roadmap
 
-- [ ] Remote file explorer
+- [x] Remote file explorer (terminal)
 - [x] Diff with remote files
 - [x] FTP/FTPS protocol support
 - [x] File system watcher (beyond save events)

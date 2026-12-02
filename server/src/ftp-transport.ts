@@ -72,9 +72,17 @@ export class FtpTransport extends EventEmitter {
 		await this.connected().remove(remotePath);
 	}
 
-	async list(remotePath: string): Promise<Array<{ name: string; type: "d" | "-" }>> {
+	async list(remotePath: string): Promise<Array<{ name: string; type: "d" | "l" | "-"; size: number; modifyTime: number }>> {
 		const entries = await this.connected().list(remotePath);
-		return entries.map((entry: FileInfo) => ({ name: entry.name, type: entry.isDirectory ? "d" : "-" }));
+		return entries
+			.filter((entry: FileInfo) => entry.name !== "." && entry.name !== "..")
+			.map((entry: FileInfo) => ({
+				name: entry.name,
+				type: entry.isDirectory ? "d" : entry.isSymbolicLink ? "l" : "-",
+				size: entry.size,
+				// Server lama tanpa MLSD tidak mengirim waktu yang bisa diparse; 0 berarti tidak diketahui.
+				modifyTime: entry.modifiedAt?.getTime() ?? 0,
+			}));
 	}
 
 	async uploadDir(localDir: string, remoteDir: string, options?: { filter?: DirFilter }): Promise<void> {

@@ -101,3 +101,16 @@ test("delete-remote and sync-remote ask before running", async (t) => {
   assert.match(questions[0], /Delete "index.php" from the server\? The local file is kept/);
   assert.match(questions[1], /Download all remote files/);
 });
+
+test("browse takes an optional start path and needs a reachable server", async (t) => {
+  assert.equal(parseArgs(["browse", root]).target, root);
+  assert.equal(parseArgs(["browse", root, "app"]).target, path.join(root, "app"));
+
+  const workspace = workspaceWithConfig(t);
+  let started = false;
+  await assert.rejects(
+    run(parseArgs(["browse", workspace]), { runTui: async () => { started = true; } }),
+    /Failed to list \/r/,
+  );
+  assert.equal(started, false, "the explorer must not open when the first listing fails");
+});

@@ -512,3 +512,11 @@ test("uploads skip or refuse symlinks that point outside the context", async (t)
   await assert.rejects(client.uploadFile(path.join(workspace, "key")), /Refusing to upload a symlink/);
   assert.equal(put, false);
 });
+
+test("listRemote returns entry details and remoteRoot follows the context", async (t) => {
+  const { client, transport } = await createWorkspaceClient(t, { context: "site" });
+  transport.list = async (dir) => [{ name: "a.php", type: "-", size: 3, modifyTime: 9, longname: "x", rights: {} }];
+
+  assert.deepEqual(await client.listRemote("/srv/app"), [{ name: "a.php", type: "-", size: 3, modifyTime: 9 }]);
+  assert.equal(client.remoteRoot(), "/srv/app");
+});

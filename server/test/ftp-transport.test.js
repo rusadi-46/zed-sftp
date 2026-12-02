@@ -102,3 +102,21 @@ test("downloadDir recurses, applies the filter, and rejects unsafe names", async
   await assert.rejects(transport.downloadDir("/srv", local), /Unsafe remote file name/);
   assert.equal(fs.existsSync(path.join(local, "..", "escape.php")), false);
 });
+
+test("list maps FTP entries to name, type, size, and time, without dot entries", async () => {
+  const ftp = fakeFtp();
+  ftp.list = async () => [
+    { name: ".", isDirectory: true, isSymbolicLink: false, size: 0 },
+    { name: "app", isDirectory: true, isSymbolicLink: false, size: 0, modifiedAt: new Date(1000) },
+    { name: "current", isDirectory: false, isSymbolicLink: true, size: 7 },
+    { name: "index.php", isDirectory: false, isSymbolicLink: false, size: 42, modifiedAt: new Date(5000) },
+  ];
+  const transport = new FtpTransport(() => ftp);
+  await transport.connect({ host: "h", username: "u", password: "p", secure: false });
+
+  assert.deepEqual(await transport.list("/srv"), [
+    { name: "app", type: "d", size: 0, modifyTime: 1000 },
+    { name: "current", type: "l", size: 7, modifyTime: 0 },
+    { name: "index.php", type: "-", size: 42, modifyTime: 5000 },
+  ]);
+});

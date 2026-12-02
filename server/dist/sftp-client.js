@@ -498,14 +498,21 @@ class SftpClient {
             this.client.removeListener('download', listener);
         };
     }
-    async listRemoteFiles(remotePath) {
+    async listRemote(remotePath) {
         try {
             const list = await this.executeWithReconnect('remote listing', (client) => client.list(remotePath));
-            return list.map((item) => item.name);
+            return list.map(({ name, type, size, modifyTime }) => ({ name, type, size, modifyTime }));
         }
         catch (error) {
-            throw new Error(`Failed to list remote files: ${error}`);
+            throw new Error(`Failed to list ${remotePath}: ${error}`);
         }
+    }
+    // Folder remote yang dipetakan ke context path; explorer tidak boleh naik di atasnya.
+    remoteRoot() {
+        const root = this.configManager.getRemotePath(this.configManager.getContextPath());
+        if (!root)
+            throw new Error('Context path is not configured');
+        return root;
     }
     async deleteRemoteFile(remotePath) {
         try {

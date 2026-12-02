@@ -10,6 +10,14 @@ import { checkHostKey, hostKeyAlgorithms, readKnownHosts } from './known-hosts';
 
 type DirFilter = (filePath: string, isDirectory: boolean) => boolean;
 
+// type mengikuti ssh2-sftp-client: "d" folder, "-" file, "l" symlink.
+export interface RemoteEntry {
+  name: string;
+  type: string;
+  size: number;
+  modifyTime: number;
+}
+
 // Subset API ssh2-sftp-client yang dipakai di sini; FtpTransport mengikuti bentuk yang sama.
 interface RemoteTransport {
   connect(options: any): Promise<unknown>;
@@ -18,7 +26,7 @@ interface RemoteTransport {
   put(localPath: string, remotePath: string): Promise<unknown>;
   get(remotePath: string, localPath: string): Promise<unknown>;
   delete(remotePath: string): Promise<unknown>;
-  list(remotePath: string): Promise<Array<{ name: string }>>;
+  list(remotePath: string): Promise<RemoteEntry[]>;
   uploadDir(localDir: string, remoteDir: string, options?: { filter?: DirFilter }): Promise<unknown>;
   downloadDir(remoteDir: string, localDir: string, options?: { filter?: DirFilter }): Promise<unknown>;
   on(event: string, listener: (...args: any[]) => void): unknown;
@@ -558,15 +566,20 @@ export class SftpClient {
     };
   }
 
-  async listRemoteFiles(remotePath: string): Promise<string[]> {
+  async listRemote(remotePath: string): Promise<RemoteEntry[]> {
     try {
-      const list = await this.executeWithReconnect('remote listing', (client) =>
-        client.list(remotePath),
-      );
-      return list.map((item) => item.name);
+      const list = await this.executeWithReconnect('remote listing', (client) => client.list(remotePath));
+      return list.map(({ name, type, size, modifyTime }) => ({ name, type, size, modifyTime }));
     } catch (error) {
-      throw new Error(`Failed to list remote files: ${error}`);
+      throw new Error(`Failed to list ${remotePath}: ${error}`);
     }
+  }
+
+  // Folder remote yang dipetakan ke context path; explorer tidak boleh naik di atasnya.
+  remoteRoot(): string {
+    const root = this.configManager.getRemotePath(this.configManager.getContextPath());
+    if (!root) throw new Error('Context path is not configured');
+    return root;
   }
 
   async deleteRemoteFile(remotePath: string): Promise<void> {

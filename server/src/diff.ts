@@ -6,10 +6,9 @@ import type { SftpClient } from "./sftp-client";
 
 export type OpenDiff = (remoteCopy: string, localPath: string) => Promise<void>;
 
-// Memakai tampilan diff bawaan Zed lewat CLI `zed --diff <old> <new>`.
-export const openDiffInZed: OpenDiff = (remoteCopy, localPath) =>
-	new Promise((resolve, reject) => {
-		execFile("zed", ["--diff", remoteCopy, localPath], { timeout: 15000 }, (error) => {
+function runZed(args: string[]): Promise<void> {
+	return new Promise((resolve, reject) => {
+		execFile("zed", args, { timeout: 15000 }, (error) => {
 			if (!error) return resolve();
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
 				return reject(new Error("Zed CLI `zed` was not found on PATH; install it with `cli: install cli binary` from the command palette"));
@@ -17,6 +16,13 @@ export const openDiffInZed: OpenDiff = (remoteCopy, localPath) =>
 			reject(error);
 		});
 	});
+}
+
+// Memakai tampilan diff bawaan Zed lewat CLI `zed --diff <old> <new>`.
+export const openDiffInZed: OpenDiff = (remoteCopy, localPath) => runZed(["--diff", remoteCopy, localPath]);
+
+// Path selalu absolut (diawali "/"), jadi tidak bisa terbaca sebagai opsi CLI Zed.
+export const openFileInZed = (localPath: string): Promise<void> => runZed([localPath]);
 
 // Salinan remote disimpan di folder sementara dengan nama file yang sama agar syntax highlighting tetap cocok.
 export async function diffWithRemote(client: SftpClient, localPath: string, openDiff: OpenDiff = openDiffInZed): Promise<string> {

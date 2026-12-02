@@ -1,5 +1,11 @@
 import { Connection } from 'vscode-languageserver';
 import { SftpConfig, ConfigManager } from './config';
+export interface RemoteEntry {
+    name: string;
+    type: string;
+    size: number;
+    modifyTime: number;
+}
 export declare class SftpClient {
     private client;
     private config;
@@ -37,7 +43,8 @@ export declare class SftpClient {
         source: string;
         destination: string;
     }) => void): () => void;
-    listRemoteFiles(remotePath: string): Promise<string[]>;
+    listRemote(remotePath: string): Promise<RemoteEntry[]>;
+    remoteRoot(): string;
     deleteRemoteFile(remotePath: string): Promise<void>;
     close(): Promise<void>;
 }

@@ -24,7 +24,9 @@ export declare class FtpTransport extends EventEmitter {
     delete(remotePath: string): Promise<void>;
     list(remotePath: string): Promise<Array<{
         name: string;
-        type: "d" | "-";
+        type: "d" | "l" | "-";
+        size: number;
+        modifyTime: number;
     }>>;
     uploadDir(localDir: string, remoteDir: string, options?: {
         filter?: DirFilter;

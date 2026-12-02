@@ -33,24 +33,30 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.openDiffInZed = void 0;
+exports.openFileInZed = exports.openDiffInZed = void 0;
 exports.diffWithRemote = diffWithRemote;
 const child_process_1 = require("child_process");
 const fs = __importStar(require("fs"));
 const os = __importStar(require("os"));
 const path = __importStar(require("path"));
-// Memakai tampilan diff bawaan Zed lewat CLI `zed --diff <old> <new>`.
-const openDiffInZed = (remoteCopy, localPath) => new Promise((resolve, reject) => {
-    (0, child_process_1.execFile)("zed", ["--diff", remoteCopy, localPath], { timeout: 15000 }, (error) => {
-        if (!error)
-            return resolve();
-        if (error.code === "ENOENT") {
-            return reject(new Error("Zed CLI `zed` was not found on PATH; install it with `cli: install cli binary` from the command palette"));
-        }
-        reject(error);
+function runZed(args) {
+    return new Promise((resolve, reject) => {
+        (0, child_process_1.execFile)("zed", args, { timeout: 15000 }, (error) => {
+            if (!error)
+                return resolve();
+            if (error.code === "ENOENT") {
+                return reject(new Error("Zed CLI `zed` was not found on PATH; install it with `cli: install cli binary` from the command palette"));
+            }
+            reject(error);
+        });
     });
-});
+}
+// Memakai tampilan diff bawaan Zed lewat CLI `zed --diff <old> <new>`.
+const openDiffInZed = (remoteCopy, localPath) => runZed(["--diff", remoteCopy, localPath]);
 exports.openDiffInZed = openDiffInZed;
+// Path selalu absolut (diawali "/"), jadi tidak bisa terbaca sebagai opsi CLI Zed.
+const openFileInZed = (localPath) => runZed([localPath]);
+exports.openFileInZed = openFileInZed;
 // Salinan remote disimpan di folder sementara dengan nama file yang sama agar syntax highlighting tetap cocok.
 async function diffWithRemote(client, localPath, openDiff = exports.openDiffInZed) {
     const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), "zed-sftp-remote-"));

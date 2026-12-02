@@ -18,7 +18,7 @@ BIN_DIR="${ZED_SFTP_BIN:-$HOME/.local/bin}"
 ZED_CONFIG_DIR="${ZED_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/zed}"
 TASKS_FILE="$ZED_CONFIG_DIR/tasks.json"
 KEYMAP_FILE="$ZED_CONFIG_DIR/keymap.json"
-TASK_LABELS='["SFTP: Upload File","SFTP: Download File","SFTP: Diff File with Remote","SFTP: Delete Remote File","SFTP: Upload Current Folder","SFTP: Download Current Folder","SFTP: Sync Workspace","SFTP: Sync Remote to Workspace"]'
+TASK_LABELS='["SFTP: Upload File","SFTP: Download File","SFTP: Diff File with Remote","SFTP: Delete Remote File","SFTP: Upload Current Folder","SFTP: Download Current Folder","SFTP: Sync Workspace","SFTP: Sync Remote to Workspace","SFTP: Browse Remote"]'
 
 # Lokasi data Zed, tempat Zed mencatat extension yang terpasang.
 if [ "$(uname -s)" = Darwin ]; then
@@ -56,6 +56,8 @@ if (mode === "add") {
 	const specs = [
 		["upload", "$ZED_FILE"], ["download", "$ZED_FILE"], ["diff", "$ZED_FILE"], ["delete-remote", "$ZED_FILE"],
 		["upload-folder", "$ZED_DIRNAME"], ["download-folder", "$ZED_DIRNAME"], ["sync", null], ["sync-remote", null],
+		// Tanpa $ZED_FILE agar explorer tetap bisa dibuka saat belum ada file yang aktif.
+		["browse", null],
 	];
 	specs.forEach(([command, target], i) => tasks.push({
 		label: labels[i],
@@ -63,7 +65,7 @@ if (mode === "add") {
 		use_new_terminal: false,
 		allow_concurrent_runs: false,
 		// Perintah yang menunggu jawaban y/N di terminal task perlu terminal yang difokuskan.
-		reveal: ["download", "download-folder", "delete-remote", "sync-remote"].includes(command) ? "always" : "no_focus",
+		reveal: ["download", "download-folder", "delete-remote", "sync-remote", "browse"].includes(command) ? "always" : "no_focus",
 		hide: "on_success",
 		tags: ["sftp"],
 	}));

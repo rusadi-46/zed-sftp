@@ -1,16 +1,18 @@
 #!/usr/bin/env node
+import * as fs from "fs";
 import * as path from "path";
 import * as readline from "readline";
 import type { Connection } from "vscode-languageserver/node";
 import { ConfigManager } from "./config";
 import { SftpClient } from "./sftp-client";
-import { diffWithRemote, OpenDiff } from "./diff";
+import { diffWithRemote, OpenDiff, openFileInZed } from "./diff";
+import { Explorer, Key } from "./explorer";
 
 // Zed extension tidak bisa menambah item ke command palette atau context menu,
 // jadi CLI ini dipanggil lewat Zed Tasks (`task: spawn`) memakai $ZED_WORKTREE_ROOT dan $ZED_FILE.
-const USAGE = "Usage: zed-sftp <upload|download|upload-folder|download-folder|diff|delete-remote|sync|sync-remote> <workspace-root> [path] [--profile=name] [--yes]";
+const USAGE = "Usage: zed-sftp <upload|download|upload-folder|download-folder|diff|delete-remote|sync|sync-remote|browse> <workspace-root> [path] [--profile=name] [--yes]";
 
-const COMMANDS = ["upload", "download", "upload-folder", "download-folder", "diff", "delete-remote", "sync", "sync-remote"] as const;
+const COMMANDS = ["upload", "download", "upload-folder", "download-folder", "diff", "delete-remote", "sync", "sync-remote", "browse"] as const;
 type CliCommand = typeof COMMANDS[number];
 
 export interface CliArgs {
@@ -24,6 +26,67 @@ export interface CliArgs {
 export interface RunOptions {
 	confirm?: (question: string) => Promise<boolean>;
 	openDiff?: OpenDiff;
+	openFile?: (localPath: string) => Promise<void>;
+	runTui?: (explorer: Explorer) => Promise<void>;
+}
+
+// Mulai dari folder remote pasangan path yang diberikan (mis. folder file aktif); kembali ke root
+// bila path di luar context atau folder itu belum ada di server.
+async function openStartFolder(explorer: Explorer, args: CliArgs, configManager: ConfigManager, remoteRoot: string): Promise<void> {
+	let localDir = args.target;
+	if (fs.existsSync(localDir) && !fs.statSync(localDir).isDirectory()) localDir = path.dirname(localDir);
+	const start = args.target === args.workspaceRoot ? null : configManager.getRemotePath(localDir);
+	if (start && start !== remoteRoot) {
+		try {
+			await explorer.load(start);
+			return;
+		} catch (error) {
+			await explorer.load(remoteRoot);
+			explorer.message = `Started at the remote root: ${error instanceof Error ? error.message : String(error)}`;
+			return;
+		}
+	}
+	await explorer.load(remoteRoot);
+}
+
+// Explorer memakai layar alternatif terminal agar isi terminal task dipulihkan saat keluar.
+async function runExplorerTui(explorer: Explorer): Promise<void> {
+	const { stdin, stdout } = process;
+	if (!stdin.isTTY || !stdout.isTTY) {
+		throw new Error("browse needs an interactive terminal; run it from the \"SFTP: Browse Remote\" task or a terminal");
+	}
+
+	const draw = () =>
+		stdout.write(`\x1b[H\x1b[2J${explorer.render(stdout.columns || 80, stdout.rows || 24).join("\r\n")}`);
+	readline.emitKeypressEvents(stdin);
+	stdin.setRawMode(true);
+	stdout.write("\x1b[?1049h\x1b[?25l");
+	let onKey: ((input: string, key: Key | undefined) => void) | undefined;
+	try {
+		draw();
+		await new Promise<void>((resolve) => {
+			onKey = (_input, key) => {
+				const pending = explorer.handleKey(key ?? {});
+				draw();
+				pending
+					.catch((error) => {
+						explorer.message = `Error: ${error instanceof Error ? error.message : String(error)}`;
+					})
+					.then(() => {
+						draw();
+						if (explorer.done) resolve();
+					});
+			};
+			stdin.on("keypress", onKey);
+			stdout.on("resize", draw);
+		});
+	} finally {
+		if (onKey) stdin.off("keypress", onKey);
+		stdout.off("resize", draw);
+		stdin.setRawMode(false);
+		stdin.pause();
+		stdout.write("\x1b[?25h\x1b[?1049l");
+	}
 }
 
 export function parseArgs(argv: string[]): CliArgs {
@@ -40,7 +103,7 @@ export function parseArgs(argv: string[]): CliArgs {
 	const [command, root, target] = positional;
 	if (!COMMANDS.includes(command as CliCommand)) throw new Error(USAGE);
 	if (!root) throw new Error("Missing workspace root");
-	if (command !== "sync" && command !== "sync-remote" && !target) throw new Error(`Command ${command} requires a path`);
+	if (command !== "sync" && command !== "sync-remote" && command !== "browse" && !target) throw new Error(`Command ${command} requires a path`);
 
 	const workspaceRoot = path.resolve(root);
 	const resolvedTarget = path.resolve(workspaceRoot, target ?? ".");
@@ -86,10 +149,40 @@ export async function run(args: CliArgs, options: RunOptions = {}): Promise<void
 		return;
 	}
 
-	// SftpClient hanya memakai connection.console untuk logging.
-	const logger = { console: { log: console.log, warn: console.warn } } as unknown as Connection;
+	// SftpClient hanya memakai connection.console untuk logging. Di explorer, output ke stdout akan
+	// merusak tampilan, jadi peringatan diarahkan ke baris status.
+	let warn: (message: string) => void = console.warn;
+	const quiet = args.command === "browse";
+	const logger = {
+		console: { log: quiet ? () => {} : console.log, warn: (message: string) => warn(message) },
+	} as unknown as Connection;
 	const client = new SftpClient(config, logger, configManager);
 	try {
+		if (args.command === "browse") {
+			const remoteRoot = client.remoteRoot();
+			const explorer = new Explorer({
+				title: `${(config.protocol ?? "sftp").toUpperCase()} ${config.host}`,
+				remoteRoot,
+				localRoot: configManager.getContextPath(),
+				list: (dir) => client.listRemote(dir),
+				isIgnored: (localPath) => configManager.shouldIgnore(localPath),
+				localExists: (localPath) => fs.existsSync(localPath),
+				download: (localPath, isDirectory) => (isDirectory ? client.downloadFolder(localPath) : client.downloadFile(localPath)),
+				upload: (localPath, isDirectory) => (isDirectory ? client.uploadFolder(localPath) : client.uploadFile(localPath)),
+				deleteRemote: (localPath) => client.deleteRemote(localPath),
+				diff: async (localPath) => {
+					await diffWithRemote(client, localPath, options.openDiff);
+				},
+				open: options.openFile ?? openFileInZed,
+			});
+			warn = (message) => {
+				explorer.message = message;
+			};
+			await openStartFolder(explorer, args, configManager, remoteRoot);
+			await (options.runTui ?? runExplorerTui)(explorer);
+			return;
+		}
+
 		switch (args.command) {
 			case "upload": await client.uploadFile(args.target); break;
 			case "download": await client.downloadFile(args.target); break;

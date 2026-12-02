@@ -87,7 +87,15 @@ class FtpTransport extends events_1.EventEmitter {
     }
     async list(remotePath) {
         const entries = await this.connected().list(remotePath);
-        return entries.map((entry) => ({ name: entry.name, type: entry.isDirectory ? "d" : "-" }));
+        return entries
+            .filter((entry) => entry.name !== "." && entry.name !== "..")
+            .map((entry) => ({
+            name: entry.name,
+            type: entry.isDirectory ? "d" : entry.isSymbolicLink ? "l" : "-",
+            size: entry.size,
+            // Server lama tanpa MLSD tidak mengirim waktu yang bisa diparse; 0 berarti tidak diketahui.
+            modifyTime: entry.modifiedAt?.getTime() ?? 0,
+        }));
     }
     async uploadDir(localDir, remoteDir, options) {
         const ftp = this.connected();
