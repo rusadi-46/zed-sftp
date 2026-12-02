@@ -1,8 +1,11 @@
 use std::{env, fs};
 
-use zed_extension_api as zed;
+use zed_extension_api::{self as zed, settings::LspSettings};
 
 const PACKAGE_NAME: &str = "zed-sftp-server";
+// Dipasang oleh install.sh ke ~/.local/bin; dipakai sebelum fallback npm agar server lokal
+// tidak tertimpa saat Zed memasang ulang paket npm.
+const LOCAL_SERVER_BIN: &str = "zed-sftp-server";
 const SERVER_PATH: &str = "node_modules/zed-sftp-server/dist/index.js";
 
 struct SftpExtension {
@@ -77,12 +80,30 @@ impl zed::Extension for SftpExtension {
         language_server_id: &zed::LanguageServerId,
         worktree: &zed::Worktree,
     ) -> zed::Result<zed::Command> {
-        let server_path = self.server_script_path(language_server_id)?;
+        let env = worktree.shell_env();
+
+        let binary = LspSettings::for_worktree(language_server_id.as_ref(), worktree)
+            .ok()
+            .and_then(|settings| settings.binary);
+        if let Some(path) = binary.as_ref().and_then(|binary| binary.path.clone()) {
+            return Ok(zed::Command {
+                command: path,
+                args: binary
+                    .and_then(|binary| binary.arguments)
+                    .unwrap_or_else(|| vec!["--stdio".to_string()]),
+                env,
+            });
+        }
+
+        let server_path = match worktree.which(LOCAL_SERVER_BIN) {
+            Some(path) => path,
+            None => self.server_script_path(language_server_id)?,
+        };
 
         Ok(zed::Command {
             command: zed::node_binary_path()?,
             args: vec![server_path, "--stdio".to_string()],
-            env: worktree.shell_env(),
+            env,
         })
     }
 }

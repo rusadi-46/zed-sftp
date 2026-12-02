@@ -54,22 +54,24 @@ Once published:
 3. Search for "SFTP File Sync"
 4. Click "Install"
 
-Install as a dev extension:
+Install as a standalone dev extension (Linux/macOS):
 
 ```bash
-# Clone the repository
 git clone https://github.com/andreyc0d3r/zed-sftp
 cd zed-sftp
-
-# Run setup script (checks dependencies and builds)
-./setup.sh
-
-# Or build manually:
-cd server && npm install && npm run build && cd ..
-cargo build --release
-
-# Install in Zed: Extensions > Install Dev Extension > Select this directory
+./install.sh
 ```
+
+The installer:
+
+- builds the language server and installs it, with its production dependencies, into `~/.local/share/zed-sftp/server`
+- copies the extension source to `~/.local/share/zed-sftp/extension`
+- links `zed-sftp` (CLI) and `zed-sftp-server` (language server) into `~/.local/bin`
+- adds the **SFTP: …** tasks to `~/.config/zed/tasks.json`, keeping your other tasks (a backup is written to `tasks.json.bak`)
+
+Then in Zed open Extensions, uninstall any existing copy of SFTP File Sync, click **Install Dev Extension**, and select `~/.local/share/zed-sftp/extension`. The clone is no longer needed afterwards. Re-run `./install.sh` from a newer clone to update, or `./install.sh --uninstall` to remove everything. Override the locations with `ZED_SFTP_HOME`, `ZED_SFTP_BIN`, and `ZED_CONFIG_DIR`.
+
+The extension starts the language server from, in order: `lsp.sftp-server.binary` in Zed settings, `zed-sftp-server` on your `PATH`, then the `zed-sftp-server` npm package.
 
 ## ⚙️ Configuration
 
@@ -200,7 +202,24 @@ With a project file open, use `editor: toggle code actions` (`Cmd+.` / `Ctrl+.`)
 
 Dropped connections are automatically re-established and the interrupted operation is retried once. This includes connections invalidated while the computer is asleep.
 
-Zed extensions cannot currently register arbitrary top-level command-palette actions. The code-action menu invokes the same LSP commands through Zed's supported language-server integration.
+Zed extensions cannot currently register top-level command-palette actions or add items to the project panel's right-click menu. The code-action menu invokes the same LSP commands through Zed's supported language-server integration. In the editor, right-click and choose **Show Code Actions** to reach the same menu.
+
+### Command Palette (Zed Tasks)
+
+`install.sh` adds tasks that call the `zed-sftp` CLI, which reads the same `.zed/sftp.json`. Open the command palette (`Ctrl+Shift+P` / `Cmd+Shift+P`), run `task: spawn`, and pick an **SFTP: …** task. To add them by hand, copy [`examples/zed-tasks.example.json`](examples/zed-tasks.example.json) to `~/.config/zed/tasks.json` (global) or `.zed/tasks.json` (per project); `zed-sftp` must be on your `PATH`.
+
+To bind a task to a key, add this to `keymap.json`:
+
+```json
+{
+  "context": "Workspace",
+  "bindings": {
+    "ctrl-alt-u": ["task::Spawn", { "task_name": "SFTP: Upload File" }]
+  }
+}
+```
+
+CLI usage: `zed-sftp <upload|download|upload-folder|download-folder|sync> <workspace-root> [path] [--profile=name]`.
 
 ### Configuration Options
 
