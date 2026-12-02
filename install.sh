@@ -9,6 +9,7 @@
 #   ZED_SFTP_HOME  default ${XDG_DATA_HOME:-~/.local/share}/zed-sftp  (server + source extension)
 #   ZED_SFTP_BIN   default ~/.local/bin                                (zed-sftp, zed-sftp-server)
 #   ZED_CONFIG_DIR default ${XDG_CONFIG_HOME:-~/.config}/zed           (tasks.json, keymap.json)
+#   ZED_DATA_DIR   default ~/.local/share/zed (Linux), ~/Library/Application Support/Zed (macOS)
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,6 +19,14 @@ ZED_CONFIG_DIR="${ZED_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/zed}"
 TASKS_FILE="$ZED_CONFIG_DIR/tasks.json"
 KEYMAP_FILE="$ZED_CONFIG_DIR/keymap.json"
 TASK_LABELS='["SFTP: Upload File","SFTP: Download File","SFTP: Upload Current Folder","SFTP: Download Current Folder","SFTP: Sync Workspace"]'
+
+# Lokasi data Zed, tempat Zed mencatat extension yang terpasang.
+if [ "$(uname -s)" = Darwin ]; then
+	ZED_DATA_DIR="${ZED_DATA_DIR:-$HOME/Library/Application Support/Zed}"
+else
+	ZED_DATA_DIR="${ZED_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/zed}"
+fi
+EXTENSION_ID="sftp-file-sync-lsp"
 
 die() { echo "error: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 tidak ditemukan. $2"; }
@@ -101,6 +110,33 @@ fs.writeFileSync(file, JSON.stringify(keymap, null, 2) + "\n");
 NODE
 }
 
+# Dev extension dicatat Zed sebagai symlink ke folder source; versi marketplace berupa folder biasa.
+# Keduanya memakai ID yang sama, jadi instalasi lama harus dilepas sebelum memasang dari $INSTALL_HOME.
+next_steps_for_existing_extension() {
+	local installed="$ZED_DATA_DIR/extensions/installed/$EXTENSION_ID"
+	local target="$INSTALL_HOME/extension"
+	if [ -L "$installed" ]; then
+		local current
+		current="$(readlink "$installed")"
+		if [ "$(cd "$current" 2>/dev/null && pwd -P)" = "$(cd "$target" && pwd -P)" ]; then
+			echo "  Extension sudah terpasang dari $target."
+			echo "  1. Extensions (Ctrl+Shift+X) > SFTP File Sync > Rebuild."
+			echo "  2. Restart Zed."
+			return
+		fi
+		echo "  Extension masih terpasang sebagai dev extension dari: $current"
+		echo "  1. Extensions (Ctrl+Shift+X) > SFTP File Sync > Uninstall."
+	elif [ -d "$installed" ]; then
+		echo "  Extension masih terpasang dari marketplace."
+		echo "  1. Extensions (Ctrl+Shift+X) > SFTP File Sync > Uninstall."
+	else
+		echo "  1. Buka Extensions (Ctrl+Shift+X)."
+	fi
+	echo "  2. Klik \"Install Dev Extension\" dan pilih:"
+	echo "       $target"
+	echo "  3. Restart Zed."
+}
+
 uninstall() {
 	need node "Dibutuhkan untuk merapikan tasks.json dan keymap.json."
 	update_tasks remove
@@ -159,13 +195,10 @@ install() {
 		*) echo "peringatan: $BIN_DIR belum ada di PATH. Tambahkan ke profil shell agar Zed menemukan zed-sftp-server." >&2 ;;
 	esac
 
+	echo
+	echo "Selesai. Langkah terakhir di Zed:"
+	next_steps_for_existing_extension
 	cat <<EOF
-
-Selesai. Langkah terakhir di Zed:
-  1. Extensions (Ctrl+Shift+X). Jika SFTP File Sync sudah terpasang dari folder lain, Uninstall dulu.
-  2. Klik "Install Dev Extension" dan pilih:
-       $INSTALL_HOME/extension
-  3. Restart Zed.
 
 Pemakaian:
   - Ctrl+Alt+U / Ctrl+Alt+D: upload / download file yang sedang dibuka
@@ -178,6 +211,6 @@ case "${1:-}" in
 	"") install yes ;;
 	--no-keymap) install no ;;
 	--uninstall) uninstall ;;
-	-h|--help) sed -n '2,11p' "$0" ;;
+	-h|--help) sed -n '2,12p' "$0" ;;
 	*) die "opsi tidak dikenal: $1 (pakai --help)" ;;
 esac

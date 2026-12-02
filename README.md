@@ -78,6 +78,16 @@ The installer:
 
 Then in Zed open Extensions, uninstall any existing copy of SFTP File Sync, click **Install Dev Extension**, and select `~/.local/share/zed-sftp/extension`. The clone is no longer needed afterwards. Re-run `./install.sh` from a newer clone to update, or `./install.sh --uninstall` to remove everything. Override the locations with `ZED_SFTP_HOME`, `ZED_SFTP_BIN`, and `ZED_CONFIG_DIR`.
 
+**If the extension is already installed**, the installer detects it and prints the steps to take:
+
+| Current install | What to do |
+|-----------------|------------|
+| Dev extension from `~/.local/share/zed-sftp/extension` (re-running the installer to update) | Extensions → SFTP File Sync → **Rebuild**, then restart Zed |
+| Dev extension from another folder (for example an old clone) | **Uninstall** it, then **Install Dev Extension** from `~/.local/share/zed-sftp/extension` |
+| Marketplace version | **Uninstall** it, then **Install Dev Extension** from `~/.local/share/zed-sftp/extension` |
+
+Both installs use the same extension ID, so Zed keeps only one of them. Uninstalling the extension in Zed does not touch your `.zed/sftp.json` files, tasks, or shortcuts.
+
 The extension starts the language server from, in order: `lsp.sftp-server.binary` in Zed settings, `zed-sftp-server` on your `PATH`, then the `zed-sftp-server` npm package.
 
 ## ⚙️ Configuration
