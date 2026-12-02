@@ -25,7 +25,13 @@ export declare class SftpClient {
     downloadRemoteCopy(localPath: string, targetPath: string): Promise<void>;
     uploadFolder(localFolderPath: string): Promise<void>;
     downloadFolder(localFolderPath: string): Promise<void>;
-    syncFolder(localFolderPath: string): Promise<void>;
+    syncFolder(): Promise<void>;
+    syncRemoteToLocal(): Promise<void>;
+    deleteRemote(localPath: string): Promise<void>;
+    onTransfer(listener: (event: {
+        source: string;
+        destination: string;
+    }) => void): () => void;
     listRemoteFiles(remotePath: string): Promise<string[]>;
     deleteRemoteFile(remotePath: string): Promise<void>;
     close(): Promise<void>;

@@ -8,9 +8,9 @@ import { diffWithRemote, OpenDiff } from "./diff";
 
 // Zed extension tidak bisa menambah item ke command palette atau context menu,
 // jadi CLI ini dipanggil lewat Zed Tasks (`task: spawn`) memakai $ZED_WORKTREE_ROOT dan $ZED_FILE.
-const USAGE = "Usage: zed-sftp <upload|download|upload-folder|download-folder|diff|sync> <workspace-root> [path] [--profile=name] [--yes]";
+const USAGE = "Usage: zed-sftp <upload|download|upload-folder|download-folder|diff|delete-remote|sync|sync-remote> <workspace-root> [path] [--profile=name] [--yes]";
 
-const COMMANDS = ["upload", "download", "upload-folder", "download-folder", "diff", "sync"] as const;
+const COMMANDS = ["upload", "download", "upload-folder", "download-folder", "diff", "delete-remote", "sync", "sync-remote"] as const;
 type CliCommand = typeof COMMANDS[number];
 
 export interface CliArgs {
@@ -40,7 +40,7 @@ export function parseArgs(argv: string[]): CliArgs {
 	const [command, root, target] = positional;
 	if (!COMMANDS.includes(command as CliCommand)) throw new Error(USAGE);
 	if (!root) throw new Error("Missing workspace root");
-	if (command !== "sync" && !target) throw new Error(`Command ${command} requires a path`);
+	if (command !== "sync" && command !== "sync-remote" && !target) throw new Error(`Command ${command} requires a path`);
 
 	const workspaceRoot = path.resolve(root);
 	const resolvedTarget = path.resolve(workspaceRoot, target ?? ".");
@@ -52,10 +52,10 @@ export function parseArgs(argv: string[]): CliArgs {
 	return { command: command as CliCommand, workspaceRoot, target: resolvedTarget, profile, yes };
 }
 
-// Tanpa terminal interaktif tidak ada yang bisa menjawab, jadi download ditolak kecuali memakai --yes.
+// Tanpa terminal interaktif tidak ada yang bisa menjawab, jadi perintah berisiko ditolak kecuali memakai --yes.
 export function promptYesNo(question: string): Promise<boolean> {
 	if (!process.stdin.isTTY) {
-		return Promise.reject(new Error("Download overwrites local files; pass --yes to confirm in non-interactive mode"));
+		return Promise.reject(new Error("This command overwrites or deletes files; pass --yes to confirm in non-interactive mode"));
 	}
 	const prompt = readline.createInterface({ input: process.stdin, output: process.stdout });
 	return new Promise(resolve => prompt.question(`${question} [y/N] `, answer => {
@@ -64,18 +64,26 @@ export function promptYesNo(question: string): Promise<boolean> {
 	}));
 }
 
+function confirmationFor(args: CliArgs): string | null {
+	const name = path.relative(args.workspaceRoot, args.target) || ".";
+	switch (args.command) {
+		case "download": return `Download file "${name}" from the server? Local changes will be overwritten.`;
+		case "download-folder": return `Download folder "${name}" from the server? Local changes will be overwritten.`;
+		case "sync-remote": return "Download all remote files into this workspace? Local changes will be overwritten.";
+		case "delete-remote": return `Delete "${name}" from the server? The local file is kept. This cannot be undone.`;
+		default: return null;
+	}
+}
+
 export async function run(args: CliArgs, options: RunOptions = {}): Promise<void> {
 	const configManager = new ConfigManager(args.workspaceRoot);
 	const config = await configManager.loadConfig(args.profile);
 	if (!config) throw new Error(`No SFTP config found in ${args.workspaceRoot}`);
 
-	if ((args.command === "download" || args.command === "download-folder") && !args.yes) {
-		const kind = args.command === "download" ? "file" : "folder";
-		const confirm = options.confirm ?? promptYesNo;
-		if (!(await confirm(`Download ${kind} "${path.relative(args.workspaceRoot, args.target) || "."}" from the server? Local changes will be overwritten.`))) {
-			console.log("Download cancelled");
-			return;
-		}
+	const question = confirmationFor(args);
+	if (question && !args.yes && !(await (options.confirm ?? promptYesNo)(question))) {
+		console.log("Cancelled");
+		return;
 	}
 
 	// SftpClient hanya memakai connection.console untuk logging.
@@ -88,7 +96,9 @@ export async function run(args: CliArgs, options: RunOptions = {}): Promise<void
 			case "upload-folder": await client.uploadFolder(args.target); break;
 			case "download-folder": await client.downloadFolder(args.target); break;
 			case "diff": await diffWithRemote(client, args.target, options.openDiff); break;
-			case "sync": await client.syncFolder(args.workspaceRoot); break;
+			case "delete-remote": await client.deleteRemote(args.target); break;
+			case "sync": await client.syncFolder(); break;
+			case "sync-remote": await client.syncRemoteToLocal(); break;
 		}
 	} finally {
 		await client.close();

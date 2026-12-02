@@ -5,6 +5,8 @@ export const SFTP_COMMANDS = [
 	"sftp.upload",
 	"sftp.download",
 	"sftp.sync",
+	"sftp.syncRemote",
+	"sftp.deleteRemote",
 	"sftp.uploadFolder",
 	"sftp.downloadFolder",
 	"sftp.diff",
@@ -32,6 +34,11 @@ export function createSftpCodeActions(filePath: string): Command[] {
 			arguments: [filePath],
 		},
 		{
+			title: "SFTP: Delete Remote File",
+			command: "sftp.deleteRemote",
+			arguments: [filePath],
+		},
+		{
 			title: "SFTP: Upload Current Folder",
 			command: "sftp.uploadFolder",
 			arguments: [folderPath],
@@ -44,6 +51,10 @@ export function createSftpCodeActions(filePath: string): Command[] {
 		{
 			title: "SFTP: Sync Workspace",
 			command: "sftp.sync",
+		},
+		{
+			title: "SFTP: Sync Remote to Workspace",
+			command: "sftp.syncRemote",
 		},
 		{
 			title: "SFTP: Reconnect",

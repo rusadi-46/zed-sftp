@@ -44,8 +44,8 @@ const sftp_client_1 = require("./sftp-client");
 const diff_1 = require("./diff");
 // Zed extension tidak bisa menambah item ke command palette atau context menu,
 // jadi CLI ini dipanggil lewat Zed Tasks (`task: spawn`) memakai $ZED_WORKTREE_ROOT dan $ZED_FILE.
-const USAGE = "Usage: zed-sftp <upload|download|upload-folder|download-folder|diff|sync> <workspace-root> [path] [--profile=name] [--yes]";
-const COMMANDS = ["upload", "download", "upload-folder", "download-folder", "diff", "sync"];
+const USAGE = "Usage: zed-sftp <upload|download|upload-folder|download-folder|diff|delete-remote|sync|sync-remote> <workspace-root> [path] [--profile=name] [--yes]";
+const COMMANDS = ["upload", "download", "upload-folder", "download-folder", "diff", "delete-remote", "sync", "sync-remote"];
 function parseArgs(argv) {
     const positional = argv.filter(arg => !arg.startsWith("--"));
     let profile;
@@ -64,7 +64,7 @@ function parseArgs(argv) {
         throw new Error(USAGE);
     if (!root)
         throw new Error("Missing workspace root");
-    if (command !== "sync" && !target)
+    if (command !== "sync" && command !== "sync-remote" && !target)
         throw new Error(`Command ${command} requires a path`);
     const workspaceRoot = path.resolve(root);
     const resolvedTarget = path.resolve(workspaceRoot, target ?? ".");
@@ -74,10 +74,10 @@ function parseArgs(argv) {
     }
     return { command: command, workspaceRoot, target: resolvedTarget, profile, yes };
 }
-// Tanpa terminal interaktif tidak ada yang bisa menjawab, jadi download ditolak kecuali memakai --yes.
+// Tanpa terminal interaktif tidak ada yang bisa menjawab, jadi perintah berisiko ditolak kecuali memakai --yes.
 function promptYesNo(question) {
     if (!process.stdin.isTTY) {
-        return Promise.reject(new Error("Download overwrites local files; pass --yes to confirm in non-interactive mode"));
+        return Promise.reject(new Error("This command overwrites or deletes files; pass --yes to confirm in non-interactive mode"));
     }
     const prompt = readline.createInterface({ input: process.stdin, output: process.stdout });
     return new Promise(resolve => prompt.question(`${question} [y/N] `, answer => {
@@ -85,18 +85,25 @@ function promptYesNo(question) {
         resolve(/^y(es)?$/i.test(answer.trim()));
     }));
 }
+function confirmationFor(args) {
+    const name = path.relative(args.workspaceRoot, args.target) || ".";
+    switch (args.command) {
+        case "download": return `Download file "${name}" from the server? Local changes will be overwritten.`;
+        case "download-folder": return `Download folder "${name}" from the server? Local changes will be overwritten.`;
+        case "sync-remote": return "Download all remote files into this workspace? Local changes will be overwritten.";
+        case "delete-remote": return `Delete "${name}" from the server? The local file is kept. This cannot be undone.`;
+        default: return null;
+    }
+}
 async function run(args, options = {}) {
     const configManager = new config_1.ConfigManager(args.workspaceRoot);
     const config = await configManager.loadConfig(args.profile);
     if (!config)
         throw new Error(`No SFTP config found in ${args.workspaceRoot}`);
-    if ((args.command === "download" || args.command === "download-folder") && !args.yes) {
-        const kind = args.command === "download" ? "file" : "folder";
-        const confirm = options.confirm ?? promptYesNo;
-        if (!(await confirm(`Download ${kind} "${path.relative(args.workspaceRoot, args.target) || "."}" from the server? Local changes will be overwritten.`))) {
-            console.log("Download cancelled");
-            return;
-        }
+    const question = confirmationFor(args);
+    if (question && !args.yes && !(await (options.confirm ?? promptYesNo)(question))) {
+        console.log("Cancelled");
+        return;
     }
     // SftpClient hanya memakai connection.console untuk logging.
     const logger = { console: { log: console.log, warn: console.warn } };
@@ -118,8 +125,14 @@ async function run(args, options = {}) {
             case "diff":
                 await (0, diff_1.diffWithRemote)(client, args.target, options.openDiff);
                 break;
+            case "delete-remote":
+                await client.deleteRemote(args.target);
+                break;
             case "sync":
-                await client.syncFolder(args.workspaceRoot);
+                await client.syncFolder();
+                break;
+            case "sync-remote":
+                await client.syncRemoteToLocal();
                 break;
         }
     }

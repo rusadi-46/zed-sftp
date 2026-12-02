@@ -340,16 +340,16 @@ export class SftpClient {
     }
   }
 
-  async syncFolder(localFolderPath: string): Promise<void> {
+  // Sync selalu berangkat dari context path; workspace root berada di luar context saat `context` diset,
+  // sehingga dulu sync diam-diam tidak mengirim apa pun.
+  async syncFolder(): Promise<void> {
+    const localFolderPath = this.configManager.getContextPath();
+    const remoteFolderPath = this.configManager.getRemotePath(localFolderPath);
+    if (!remoteFolderPath) {
+      throw new Error(`Context path is not configured: ${localFolderPath}`);
+    }
+
     try {
-      const remoteFolderPath = this.configManager.getRemotePath(localFolderPath);
-
-      if (!remoteFolderPath) {
-        this.connection.console.warn(`Folder is outside context path: ${localFolderPath}`);
-        return;
-      }
-
-      // Upload directory (this will sync local to remote)
       await this.executeWithReconnect('folder sync', (client) =>
         client.uploadDir(localFolderPath, remoteFolderPath, { filter: this.localFilter() }),
       );
@@ -357,6 +357,44 @@ export class SftpClient {
     } catch (error) {
       throw new Error(`Failed to sync folder: ${error}`);
     }
+  }
+
+  async syncRemoteToLocal(): Promise<void> {
+    const localFolderPath = this.configManager.getContextPath();
+    const remoteFolderPath = this.configManager.getRemotePath(localFolderPath);
+    if (!remoteFolderPath) {
+      throw new Error(`Context path is not configured: ${localFolderPath}`);
+    }
+
+    try {
+      await this.executeWithReconnect('remote sync', (client) =>
+        client.downloadDir(remoteFolderPath, localFolderPath, {
+          filter: this.remoteFilter(remoteFolderPath, localFolderPath),
+        }),
+      );
+      this.connection.console.log(`Synced folder: ${remoteFolderPath} -> ${localFolderPath}`);
+    } catch (error) {
+      throw new Error(`Failed to sync remote to local: ${error}`);
+    }
+  }
+
+  // Menghapus pasangan remote dari file lokal; file lokal tidak disentuh.
+  async deleteRemote(localPath: string): Promise<void> {
+    const remotePath = this.configManager.getRemotePath(localPath);
+    if (!remotePath) {
+      throw new Error(`File is outside context path: ${localPath}`);
+    }
+    await this.deleteRemoteFile(remotePath);
+  }
+
+  // Memberi tahu pemanggil setiap file yang selesai ditransfer di dalam operasi folder.
+  onTransfer(listener: (event: { source: string; destination: string }) => void): () => void {
+    this.client.on('upload', listener);
+    this.client.on('download', listener);
+    return () => {
+      this.client.removeListener('upload', listener);
+      this.client.removeListener('download', listener);
+    };
   }
 
   async listRemoteFiles(remotePath: string): Promise<string[]> {

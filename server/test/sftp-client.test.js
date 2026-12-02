@@ -254,7 +254,7 @@ test("folder upload and sync skip ignored paths, including the SFTP config", asy
   transport.uploadDir = async (_src, _dst, options) => { filters.push(options.filter); };
 
   await client.uploadFolder(workspace);
-  await client.syncFolder(workspace);
+  await client.syncFolder();
 
   assert.equal(filters.length, 2);
   for (const filter of filters) {
@@ -275,4 +275,43 @@ test("folder download maps remote paths onto local ignore rules", async (t) => {
   assert.equal(filter("/srv/app/app/node_modules", true), false);
   assert.equal(filter("/srv/app/app/error.log", false), false);
   assert.equal(filter("/srv/app/app/Http/Kernel.php", false), true);
+});
+
+test("sync uses the context path in both directions", async (t) => {
+  const { client, transport, workspace } = await createWorkspaceClient(t, { context: "site" });
+  const calls = [];
+  transport.uploadDir = async (src, dst, options) => { calls.push(["up", src, dst, options.filter]); };
+  transport.downloadDir = async (src, dst, options) => { calls.push(["down", src, dst, options.filter]); };
+
+  await client.syncFolder();
+  await client.syncRemoteToLocal();
+
+  const site = path.join(workspace, "site");
+  assert.deepEqual(calls.map(([kind, src, dst]) => [kind, src, dst]), [["up", site, "/srv/app"], ["down", "/srv/app", site]]);
+  assert.equal(calls[1][3]("/srv/app/storage/app.log", false), false);
+  assert.equal(calls[1][3]("/srv/app/index.php", false), true);
+});
+
+test("deleteRemote removes the mapped remote file and rejects paths outside the context", async (t) => {
+  const { client, transport, workspace } = await createWorkspaceClient(t, { context: "site" });
+  const deleted = [];
+  transport.delete = async (remotePath) => { deleted.push(remotePath); };
+
+  await client.deleteRemote(path.join(workspace, "site", "css", "app.css"));
+  await assert.rejects(client.deleteRemote(path.join(workspace, "other.php")), /outside context path/);
+
+  assert.deepEqual(deleted, ["/srv/app/css/app.css"]);
+});
+
+test("onTransfer reports per-file events until unsubscribed", async (t) => {
+  const { client, transport } = await createWorkspaceClient(t);
+  const seen = [];
+  const stop = client.onTransfer((event) => seen.push(event.source));
+
+  transport.client.emit("upload", { source: "/a", destination: "/r/a" });
+  transport.client.emit("download", { source: "/r/b", destination: "/b" });
+  stop();
+  transport.client.emit("upload", { source: "/c", destination: "/r/c" });
+
+  assert.deepEqual(seen, ["/a", "/r/b"]);
 });

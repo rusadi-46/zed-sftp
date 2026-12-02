@@ -41,6 +41,8 @@ const config_1 = require("./config");
 const commands_1 = require("./commands");
 const workspace_1 = require("./workspace");
 const diff_1 = require("./diff");
+const watcher_1 = require("./watcher");
+const url_1 = require("url");
 // Add error handlers
 process.on("uncaughtException", (error) => {
     console.error("Uncaught Exception:", error);
@@ -57,6 +59,7 @@ let workspaceFolder;
 let configManager;
 let sftpClient;
 let selectedProfile;
+let watcher;
 // Keep the active connection and path mappings stable for the duration of a transfer.
 let pending = Promise.resolve();
 function inOrder(operation) {
@@ -80,6 +83,37 @@ async function loadSftpClient() {
     }
     return { config, client: sftpClient };
 }
+async function restartWatcher(config) {
+    await watcher?.close();
+    watcher = undefined;
+    const options = config.watcher;
+    if (!configManager || !options || (!options.autoUpload && !options.autoDelete))
+        return;
+    const manager = configManager;
+    const withClient = (operation) => inOrder(async () => {
+        const loaded = await loadSftpClient();
+        if (loaded)
+            await operation(loaded.client);
+    });
+    watcher = (0, watcher_1.startWatcher)({
+        root: manager.getContextPath(),
+        files: options.files ?? "**/*",
+        autoUpload: options.autoUpload === true,
+        autoDelete: options.autoDelete === true,
+        shouldIgnore: (filePath) => manager.shouldIgnore(filePath),
+        skipUpload: (filePath) => config.uploadOnSave === true && documents.get((0, url_1.pathToFileURL)(filePath).href) !== undefined,
+        upload: (filePath) => withClient((client) => client.uploadFile(filePath)),
+        deleteRemote: (filePath) => withClient((client) => client.deleteRemote(filePath)),
+        onError: (message) => {
+            connection.console.error(message);
+            connection.window.showErrorMessage(message);
+        },
+    });
+    connection.console.log(`Watching ${manager.getContextPath()} for changes made outside Zed`);
+}
+connection.onShutdown(async () => {
+    await watcher?.close();
+});
 connection.onInitialize((params) => {
     workspaceFolder = (0, workspace_1.getWorkspaceFolder)(params);
     const result = {
@@ -112,10 +146,10 @@ connection.onInitialized(async () => {
                 if (config.context) {
                     connection.console.log(`Context path: ${config.context} -> ${configManager.getContextPath()}`);
                 }
-                // Start file watcher if uploadOnSave is enabled
                 if (config.uploadOnSave) {
                     connection.console.log("Upload on save is enabled");
                 }
+                await restartWatcher(config);
             }
             else {
                 connection.console.warn("No SFTP config found");
@@ -196,25 +230,56 @@ connection.onCodeAction((params) => inOrder(async () => {
         return [];
     }
 }));
-// Download menimpa file lokal, jadi minta konfirmasi dulu. Ini sengaja di luar inOrder:
-// menunggu jawaban pengguna tidak boleh menahan upload-on-save yang mengantre.
-async function confirmDownload(params) {
-    const kind = params.command === "sftp.download" ? "file" : params.command === "sftp.downloadFolder" ? "folder" : null;
-    if (!kind)
-        return true;
-    let target;
+// Perintah yang menimpa file lokal atau menghapus file remote minta konfirmasi dulu. Ini sengaja
+// di luar inOrder: menunggu jawaban pengguna tidak boleh menahan upload-on-save yang mengantre.
+async function confirmCommand(params) {
+    let question;
+    let action;
     try {
-        target = (0, workspace_1.commandArgumentToPath)(params.arguments?.[0]);
+        const name = () => path.basename((0, workspace_1.commandArgumentToPath)(params.arguments?.[0]));
+        switch (params.command) {
+            case "sftp.download":
+                [question, action] = [`Download file "${name()}" from the server? Local changes will be overwritten.`, "Download"];
+                break;
+            case "sftp.downloadFolder":
+                [question, action] = [`Download folder "${name()}" from the server? Local changes will be overwritten.`, "Download"];
+                break;
+            case "sftp.syncRemote":
+                [question, action] = ["Download all remote files into this workspace? Local changes will be overwritten.", "Download"];
+                break;
+            case "sftp.deleteRemote":
+                [question, action] = [`Delete "${name()}" from the server? The local file is kept. This cannot be undone.`, "Delete"];
+                break;
+            default:
+                return true;
+        }
     }
     catch {
         // Argumen tidak valid tetap diteruskan agar runCommand melaporkan error-nya.
         return true;
     }
-    const choice = await connection.window.showWarningMessage(`Download ${kind} "${path.basename(target)}" from the server? Local changes will be overwritten.`, { title: "Download" }, { title: "Cancel" });
-    return choice?.title === "Download";
+    const choice = await connection.window.showWarningMessage(question, { title: action }, { title: "Cancel" });
+    return choice?.title === action;
+}
+// Transfer folder bisa lama; progres tampil di status bar Zed lewat $/progress.
+async function withProgress(title, client, operation) {
+    const progress = await connection.window.createWorkDoneProgress();
+    progress.begin(title);
+    let count = 0;
+    const stop = client.onTransfer(({ source }) => {
+        count += 1;
+        progress.report(`${count} files: ${path.basename(source)}`);
+    });
+    try {
+        await operation();
+    }
+    finally {
+        stop();
+        progress.done();
+    }
 }
 connection.onExecuteCommand(async (params) => {
-    if (!(await confirmDownload(params)))
+    if (!(await confirmCommand(params)))
         return;
     return inOrder(() => runCommand(params));
 });
@@ -232,6 +297,7 @@ async function runCommand(params) {
             if (!config)
                 throw new Error("SFTP not configured");
             selectedProfile = name ?? undefined;
+            await restartWatcher(config);
             connection.window.showInformationMessage(`Active SFTP profile: ${selectedProfile ?? config.defaultProfile ?? "base configuration"}`);
             return;
         }
@@ -253,17 +319,26 @@ async function runCommand(params) {
                 connection.window.showInformationMessage(`Downloaded: ${path.basename(downloadPath)}`);
                 break;
             case "sftp.sync":
-                await client.syncFolder(workspaceFolder);
+                await withProgress("SFTP: Syncing to remote", client, () => client.syncFolder());
                 connection.window.showInformationMessage("Sync completed");
+                break;
+            case "sftp.syncRemote":
+                await withProgress("SFTP: Syncing from remote", client, () => client.syncRemoteToLocal());
+                connection.window.showInformationMessage("Sync from remote completed");
+                break;
+            case "sftp.deleteRemote":
+                const deletePath = (0, workspace_1.commandArgumentToPath)(params.arguments?.[0]);
+                await client.deleteRemote(deletePath);
+                connection.window.showInformationMessage(`Deleted from server: ${path.basename(deletePath)}`);
                 break;
             case "sftp.uploadFolder":
                 const uploadFolderPath = (0, workspace_1.commandArgumentToPath)(params.arguments?.[0]);
-                await client.uploadFolder(uploadFolderPath);
+                await withProgress("SFTP: Uploading folder", client, () => client.uploadFolder(uploadFolderPath));
                 connection.window.showInformationMessage(`Uploaded folder: ${path.basename(uploadFolderPath)}`);
                 break;
             case "sftp.downloadFolder":
                 const downloadFolderPath = (0, workspace_1.commandArgumentToPath)(params.arguments?.[0]);
-                await client.downloadFolder(downloadFolderPath);
+                await withProgress("SFTP: Downloading folder", client, () => client.downloadFolder(downloadFolderPath));
                 connection.window.showInformationMessage(`Downloaded folder: ${path.basename(downloadFolderPath)}`);
                 break;
             case "sftp.diff":

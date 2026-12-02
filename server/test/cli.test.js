@@ -81,3 +81,22 @@ test("confirmed or --yes downloads proceed to the transfer", async (t) => {
     /Failed to (download folder|connect)/,
   );
 });
+
+test("sync-remote needs no path and delete-remote needs one", () => {
+  assert.equal(parseArgs(["sync-remote", root]).target, root);
+  assert.throws(() => parseArgs(["delete-remote", root]), /requires a path/);
+});
+
+test("delete-remote and sync-remote ask before running", async (t) => {
+  const workspace = workspaceWithConfig(t);
+  const questions = [];
+  const confirm = async (question) => { questions.push(question); return false; };
+
+  await run(parseArgs(["delete-remote", workspace, "index.php"]), { confirm });
+  await run(parseArgs(["sync-remote", workspace]), { confirm });
+  await assert.rejects(run(parseArgs(["sync", workspace]), { confirm }), /Failed to (sync folder|connect)/);
+
+  assert.equal(questions.length, 2, "upload sync must not prompt");
+  assert.match(questions[0], /Delete "index.php" from the server\? The local file is kept/);
+  assert.match(questions[1], /Download all remote files/);
+});

@@ -33,6 +33,17 @@
     ]
   },
   {
+    "label": "SFTP: Delete Remote File",
+    "command": "zed-sftp delete-remote \"$ZED_WORKTREE_ROOT\" \"$ZED_FILE\"",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "always",
+    "hide": "on_success",
+    "tags": [
+      "sftp"
+    ]
+  },
+  {
     "label": "SFTP: Upload Current Folder",
     "command": "zed-sftp upload-folder \"$ZED_WORKTREE_ROOT\" \"$ZED_DIRNAME\"",
     "use_new_terminal": false,
@@ -60,6 +71,17 @@
     "use_new_terminal": false,
     "allow_concurrent_runs": false,
     "reveal": "no_focus",
+    "hide": "on_success",
+    "tags": [
+      "sftp"
+    ]
+  },
+  {
+    "label": "SFTP: Sync Remote to Workspace",
+    "command": "zed-sftp sync-remote \"$ZED_WORKTREE_ROOT\"",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "always",
     "hide": "on_success",
     "tags": [
       "sftp"

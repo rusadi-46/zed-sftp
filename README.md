@@ -9,7 +9,9 @@ SFTP File Sync is a Zed extension for SFTP/FTP file synchronization, inspired by
 
 - **Upload on Save** - Automatically upload files when you save them
 - **Manual Upload/Download** - Upload or download files and folders on demand
-- **Sync Folders** - Synchronize entire directories between local and remote
+- **Sync Folders** - Push the workspace to the server, or pull the server into the workspace
+- **Delete Remote File** - Remove the server copy of a file, with confirmation
+- **File Watcher** - Optionally upload or delete files changed outside Zed (git checkout, build tools)
 - **Multiple Profiles** - Support for multiple server configurations
 - **Ignore Patterns** - Exclude files and folders from uploads, downloads, and sync (like .git, node_modules)
 - **Diff with Remote** - Compare the local file with the server copy in Zed's diff view
@@ -220,19 +222,23 @@ To check that the server picked up your configuration, open the command palette,
 | Upload current file | `Ctrl+Alt+U` | SFTP: Upload File | SFTP: Upload File |
 | Download current file | `Ctrl+Alt+D` | SFTP: Download File | SFTP: Download File |
 | Diff current file with remote | - | SFTP: Diff File with Remote | SFTP: Diff with Remote |
+| Delete current file's remote copy | - | SFTP: Delete Remote File | SFTP: Delete Remote File |
 | Upload current file's folder | - | SFTP: Upload Current Folder | SFTP: Upload Current Folder |
 | Download current file's folder | - | SFTP: Download Current Folder | SFTP: Download Current Folder |
 | Sync workspace to remote | - | SFTP: Sync Workspace | SFTP: Sync Workspace |
+| Sync remote into workspace | - | SFTP: Sync Remote to Workspace | SFTP: Sync Remote to Workspace |
 | Reconnect | - | - | SFTP: Reconnect |
 | Switch profile (2+ profiles) | - | - | SFTP: Switch from … to … |
 
 On macOS the shortcuts are the same keys (`ctrl-alt-…`). All actions apply to the file in the **active editor**. Shortcuts only fire while the editor has focus, so the file being transferred is always the one you are looking at.
 
-Downloads ask for confirmation before overwriting local files: a **Download / Cancel** prompt from code actions, or a `y/N` question in the task terminal. Uploads overwrite the remote file without asking.
+Downloads, Sync Remote to Workspace, and Delete Remote File ask for confirmation first: a **Download / Delete / Cancel** prompt from code actions, or a `y/N` question in the task terminal. Uploads and Sync Workspace overwrite remote files without asking. Delete Remote File never touches the local file.
+
+Both sync directions work from the `context` folder (or the workspace root when `context` is not set). They copy and overwrite files but never delete files that exist only on one side. Folder transfers and syncs show progress in Zed's status bar.
 
 **Diff with Remote** downloads the server copy to a temporary folder and opens it next to your local file with `zed --diff`. It needs the Zed CLI (`zed`) on your `PATH`; if it is missing, run `cli: install cli binary` from the command palette.
 
-Folder uploads, folder downloads, and Sync Workspace skip everything matched by `ignore`, plus `.git`, `node_modules`, and the SFTP config file itself. Patterns without a `/` (for example `*.log`) match at any depth, like `.gitignore`.
+Folder uploads, folder downloads, and both sync directions skip everything matched by `ignore`, plus `.git`, `node_modules`, and the SFTP config file itself. Patterns without a `/` (for example `*.log`) match at any depth, like `.gitignore`.
 
 **Project panel right-click is not supported.** Zed does not let extensions add items to the project panel context menu or the command palette, and tasks cannot read which file is selected in the panel. Open the file, then use a shortcut, a task, or the editor's code actions.
 
@@ -241,6 +247,26 @@ Folder uploads, folder downloads, and Sync Workspace skip everything matched by 
 With `"uploadOnSave": true`, every save inside the configured `context` that is not matched by `ignore` is uploaded.
 
 Dropped connections are automatically re-established and the interrupted operation is retried once. This includes connections invalidated while the computer is asleep.
+
+### File Watcher
+
+Upload on save only covers files saved in Zed. To also react to changes made outside Zed, such as `git checkout`, `git pull`, or a build step, enable the watcher:
+
+```json
+{
+  "uploadOnSave": true,
+  "watcher": {
+    "files": "**/*.{php,css,js}",
+    "autoUpload": true,
+    "autoDelete": false
+  }
+}
+```
+
+- `autoUpload` uploads files that are created or changed. Files open in Zed are skipped when `uploadOnSave` is on, so a save is not uploaded twice.
+- `autoDelete` deletes the remote copy when you delete a local file. Leave it off unless you need it: switching git branches can delete many files at once, and every deletion is mirrored to the server without a prompt.
+- `ignore` patterns apply, and existing files are not uploaded when the watcher starts.
+- The watcher restarts when you switch profiles. Restart the language server after editing `watcher` in `sftp.json`.
 
 ### Command Palette (Zed Tasks)
 
@@ -268,18 +294,19 @@ To add the tasks by hand, copy [`examples/zed-tasks.example.json`](examples/zed-
 ### CLI
 
 ```bash
-zed-sftp <upload|download|upload-folder|download-folder|diff|sync> <workspace-root> [path] [--profile=name] [--yes]
+zed-sftp <upload|download|upload-folder|download-folder|diff|delete-remote|sync|sync-remote> <workspace-root> [path] [--profile=name] [--yes]
 
 # Examples
 zed-sftp upload ~/www/my-site ~/www/my-site/app/index.php
 zed-sftp diff ~/www/my-site ~/www/my-site/app/index.php
+zed-sftp sync-remote ~/www/my-site --yes
 zed-sftp download-folder ~/www/my-site ~/www/my-site/resources/views --profile=staging --yes
 zed-sftp sync ~/www/my-site
 ```
 
 The workspace root is the folder that contains `.zed/sftp.json`. Paths outside it are rejected. The exit code is non-zero on failure.
 
-`download` and `download-folder` ask `y/N` before overwriting. In scripts or other non-interactive shells they refuse to run unless you pass `--yes`.
+`download`, `download-folder`, `sync-remote`, and `delete-remote` ask `y/N` first. In scripts or other non-interactive shells they refuse to run unless you pass `--yes`.
 
 ### Uninstall
 
@@ -310,6 +337,9 @@ This removes the server, the CLI, and the SFTP tasks and shortcuts. Your other t
 | `concurrency` | number | `4` | Max concurrent transfers |
 | `connectTimeout` | number | `10000` | Connection timeout (ms) |
 | `keepalive` | number | `0` | SSH keepalive interval in milliseconds (`0` disables keepalives) |
+| `watcher.files` | string | `**/*` | Glob, relative to `context`, of files the watcher reacts to |
+| `watcher.autoUpload` | boolean | `false` | Upload files created or changed outside Zed |
+| `watcher.autoDelete` | boolean | `false` | Delete the remote copy when a local file is deleted |
 
 ## 📚 Documentation
 
@@ -379,7 +409,7 @@ This removes the server, the CLI, and the SFTP tasks and shortcuts. Your other t
 | Remote Explorer | ✅ | ❌ | Planned |
 | Diff with Remote | ✅ | ✅ | Implemented (file) |
 | FTP/FTPS | ✅ | ❌ | Planned |
-| File Watcher | ✅ | ⚠️ | Partial (save only) |
+| File Watcher | ✅ | ✅ | Implemented (opt-in) |
 
 ## Alternative Solutions (If This Doesn't Work)
 
@@ -547,8 +577,8 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for detailed development instructions.
 - [ ] Remote file explorer
 - [x] Diff with remote files
 - [ ] FTP/FTPS protocol support
-- [ ] File system watcher (beyond save events)
-- [ ] Progress indicators
+- [x] File system watcher (beyond save events)
+- [x] Progress indicators
 - [ ] Conflict resolution
 - [ ] Transfer queue
 - [ ] Bandwidth throttling

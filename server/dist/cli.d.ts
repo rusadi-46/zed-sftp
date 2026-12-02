@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { OpenDiff } from "./diff";
-declare const COMMANDS: readonly ["upload", "download", "upload-folder", "download-folder", "diff", "sync"];
+declare const COMMANDS: readonly ["upload", "download", "upload-folder", "download-folder", "diff", "delete-remote", "sync", "sync-remote"];
 type CliCommand = typeof COMMANDS[number];
 export interface CliArgs {
     command: CliCommand;

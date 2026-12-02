@@ -14,6 +14,7 @@ function startServer({ onRequest = () => null } = {}) {
   let buffer = Buffer.alloc(0);
   let nextId = 1;
   let stderr = "";
+  const notifications = [];
 
   child.stderr.on("data", (chunk) => {
     stderr += chunk.toString();
@@ -49,6 +50,11 @@ function startServer({ onRequest = () => null } = {}) {
         continue;
       }
 
+      if (message.method) {
+        notifications.push(message);
+        continue;
+      }
+
       if (message.id !== undefined && pending.has(message.id)) {
         const { resolve, reject, timeout } = pending.get(message.id);
         clearTimeout(timeout);
@@ -81,7 +87,7 @@ function startServer({ onRequest = () => null } = {}) {
     });
   }
 
-  return { child, request, send };
+  return { child, request, send, notifications };
 }
 
 test("LSP initializes from rootUri and returns executable SFTP code actions", async (t) => {
@@ -118,6 +124,8 @@ test("LSP initializes from rootUri and returns executable SFTP code actions", as
     "sftp.upload",
     "sftp.download",
     "sftp.sync",
+    "sftp.syncRemote",
+    "sftp.deleteRemote",
     "sftp.uploadFolder",
     "sftp.downloadFolder",
     "sftp.diff",
@@ -146,9 +154,11 @@ test("LSP initializes from rootUri and returns executable SFTP code actions", as
       "sftp.upload",
       "sftp.download",
       "sftp.diff",
+      "sftp.deleteRemote",
       "sftp.uploadFolder",
       "sftp.downloadFolder",
       "sftp.sync",
+      "sftp.syncRemote",
       "sftp.reconnect",
     ],
   );
@@ -224,6 +234,53 @@ test("download commands ask before overwriting and stop when the user cancels", 
   await server.request("workspace/executeCommand", { command: "sftp.upload", arguments: [filePath] });
   assert.equal(prompts().length, 2, "uploads must not prompt");
   assert.equal(failures().length, 2);
+
+  await server.request("shutdown");
+  server.send({ method: "exit" });
+});
+
+test("delete remote asks first and folder transfers report progress", async (t) => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "zed-sftp-progress-"));
+  fs.mkdirSync(path.join(workspace, ".zed"));
+  fs.writeFileSync(
+    path.join(workspace, ".zed", "sftp.json"),
+    JSON.stringify({ host: "127.0.0.1", port: 1, username: "u", password: "p", remotePath: "/r", connectTimeout: 1500 }),
+  );
+  const filePath = path.join(workspace, "index.php");
+  fs.writeFileSync(filePath, "local");
+
+  const messages = [];
+  const server = startServer({
+    onRequest: (message) => {
+      if (message.method === "window/showMessageRequest") {
+        messages.push(message.params);
+        return /^Delete/.test(message.params.message) ? { title: "Cancel" } : null;
+      }
+      return null;
+    },
+  });
+  t.after(() => {
+    server.child.kill();
+    fs.rmSync(workspace, { recursive: true, force: true });
+  });
+
+  await server.request("initialize", {
+    processId: null,
+    rootUri: pathToFileURL(workspace).href,
+    capabilities: { window: { workDoneProgress: true } },
+  });
+  server.send({ method: "initialized", params: {} });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  await server.request("workspace/executeCommand", { command: "sftp.deleteRemote", arguments: [filePath] });
+  assert.equal(messages.length, 1, "a cancelled delete must not reach the transfer");
+  assert.match(messages[0].message, /^Delete "index.php" from the server\? The local file is kept/);
+  assert.deepEqual(messages[0].actions.map((action) => action.title), ["Delete", "Cancel"]);
+
+  await server.request("workspace/executeCommand", { command: "sftp.sync" });
+  const kinds = server.notifications.filter((n) => n.method === "$/progress").map((n) => n.params.value.kind);
+  assert.deepEqual(kinds, ["begin", "end"], "progress must end even when the transfer fails");
+  assert.ok(messages.some((m) => /^Command failed/.test(m.message)));
 
   await server.request("shutdown");
   server.send({ method: "exit" });
