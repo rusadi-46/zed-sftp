@@ -24,11 +24,12 @@
   "author": "andreyc0d3r",
   "license": "MIT",
   "dependencies": {
+    "basic-ftp": "^6.2.6",
+    "chokidar": "^4.0.3",
+    "minimatch": "^10.0.1",
     "ssh2-sftp-client": "^11.0.0",
     "vscode-languageserver": "^9.0.1",
-    "vscode-languageserver-textdocument": "^1.0.12",
-    "chokidar": "^4.0.3",
-    "minimatch": "^10.0.1"
+    "vscode-languageserver-textdocument": "^1.0.12"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

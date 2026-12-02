@@ -315,3 +315,59 @@ test("onTransfer reports per-file events until unsubscribed", async (t) => {
 
   assert.deepEqual(seen, ["/a", "/r/b"]);
 });
+
+test("FTP configs use the FTP transport and switching protocol swaps it", async () => {
+  const { FtpTransport } = require("../dist/ftp-transport");
+  const { client } = createClient({ protocol: "ftp", port: 2121 });
+  assert.ok(client.client instanceof FtpTransport);
+
+  let options;
+  client.client.connect = async (value) => { options = value; };
+  client.client.mkdir = async () => {};
+  client.client.put = async () => {};
+  await client.uploadFile("/workspace/index.js");
+  assert.deepEqual(
+    { host: options.host, port: options.port, username: options.username, password: options.password, secure: options.secure },
+    { host: "example.com", port: 2121, username: "deploy", password: "secret", secure: false },
+  );
+
+  await client.updateConfig({ host: "example.com", username: "deploy", password: "secret", remotePath: "/remote", protocol: "sftp" });
+  assert.equal(client.client instanceof FtpTransport, false);
+});
+
+test("a dropped FTP control connection is retried once", async () => {
+  const { client, messages } = createClient({ protocol: "ftp" });
+  const transport = client.client;
+  let connects = 0;
+  let puts = 0;
+  transport.connect = async () => { connects += 1; };
+  transport.end = async () => {};
+  transport.mkdir = async () => {};
+  transport.put = async () => {
+    puts += 1;
+    if (puts === 1) throw new Error("Client is closed because the server closed the connection");
+  };
+
+  await client.uploadFile("/workspace/index.js");
+
+  assert.equal(connects, 2);
+  assert.equal(puts, 2);
+  assert.ok(messages.some(({ message }) => /FTP connection lost during file upload/.test(message)));
+});
+
+test("FTPS can be enabled with protocol ftps or the vscode-sftp secure flag", async () => {
+  const secureFor = async (config) => {
+    const { client } = createClient(config);
+    let options;
+    client.client.connect = async (value) => { options = value; };
+    client.client.mkdir = async () => {};
+    client.client.put = async () => {};
+    await client.uploadFile("/workspace/index.js");
+    return options.secure;
+  };
+
+  assert.equal(await secureFor({ protocol: "ftps" }), true);
+  assert.equal(await secureFor({ protocol: "ftps", secure: "implicit" }), "implicit");
+  assert.equal(await secureFor({ protocol: "ftp", secure: true }), true);
+  assert.equal(await secureFor({ protocol: "ftp" }), false);
+});

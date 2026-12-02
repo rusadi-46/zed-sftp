@@ -181,12 +181,21 @@ class ConfigManager {
             if (!this.config.remotePath) {
                 throw new Error("Missing required field: remotePath");
             }
-            if (!this.config.password && !this.config.privateKeyPath && !this.config.agent) {
-                throw new Error("One of password, privateKeyPath, or agent must be provided");
-            }
             (_a = this.config).protocol ?? (_a.protocol = "sftp");
-            if (this.config.protocol !== "sftp") {
-                throw new Error(`Protocol "${this.config.protocol}" is not supported yet; only "sftp" is available`);
+            if (!["sftp", "ftp", "ftps"].includes(this.config.protocol)) {
+                throw new Error(`Unsupported protocol "${this.config.protocol}"; use "sftp", "ftp", or "ftps"`);
+            }
+            if (this.config.protocol === "sftp") {
+                if (!this.config.password && !this.config.privateKeyPath && !this.config.agent) {
+                    throw new Error("One of password, privateKeyPath, or agent must be provided");
+                }
+            }
+            else if (typeof this.config.password !== "string") {
+                // FTP hanya mengenal login username/password; kunci SSH dan agent tidak berlaku.
+                throw new Error(`${this.config.protocol.toUpperCase()} requires a password`);
+            }
+            if (this.config.secure !== undefined && this.config.secure !== true && this.config.secure !== false && this.config.secure !== "implicit") {
+                throw new Error(`Unsupported secure value ${JSON.stringify(this.config.secure)}; use true, false, or "implicit"`);
             }
             // Set default local path
             if (!this.config.localPath) {

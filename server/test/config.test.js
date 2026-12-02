@@ -137,19 +137,23 @@ test("ignore patterns without a slash match at any depth", async (t) => {
   assert.equal(manager.shouldIgnore(path.join(workspace, "storage", "logs", "laravel.php")), false);
 });
 
-test("FTP and FTPS configurations are rejected instead of silently using SFTP", async (t) => {
+test("FTP and FTPS require a password and unknown protocols are rejected", async (t) => {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "zed-sftp-protocol-"));
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
   fs.mkdirSync(path.join(workspace, ".zed"));
-  const write = (protocol) => fs.writeFileSync(
-    path.join(workspace, ".zed", "sftp.json"),
-    JSON.stringify({ protocol, host: "h", username: "u", password: "p", remotePath: "/r" }),
-  );
+  const load = (config) => {
+    fs.writeFileSync(
+      path.join(workspace, ".zed", "sftp.json"),
+      JSON.stringify({ host: "h", username: "u", remotePath: "/r", ...config }),
+    );
+    return new ConfigManager(workspace).loadConfig();
+  };
 
-  for (const protocol of ["ftp", "ftps"]) {
-    write(protocol);
-    await assert.rejects(new ConfigManager(workspace).loadConfig(), /Protocol "ftp(s)?" is not supported yet/);
-  }
-  write("sftp");
-  assert.equal((await new ConfigManager(workspace).loadConfig()).protocol, "sftp");
+  assert.equal((await load({ protocol: "ftp", password: "p" })).protocol, "ftp");
+  assert.equal((await load({ protocol: "ftps", password: "" })).protocol, "ftps");
+  await assert.rejects(load({ protocol: "ftp", privateKeyPath: "~/.ssh/id_rsa" }), /FTP requires a password/);
+  await assert.rejects(load({ protocol: "ftps", agent: "$SSH_AUTH_SOCK" }), /FTPS requires a password/);
+  await assert.rejects(load({ protocol: "scp", password: "p" }), /Unsupported protocol "scp"/);
+  await assert.rejects(load({ protocol: "ftp", password: "p", secure: "control" }), /Unsupported secure value "control"/);
+  assert.equal((await load({ password: "p" })).protocol, "sftp");
 });

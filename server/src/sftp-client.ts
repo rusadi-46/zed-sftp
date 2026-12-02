@@ -4,6 +4,26 @@ import * as fs from 'fs';
 import { execFile } from 'node:child_process';
 import { Connection } from 'vscode-languageserver';
 import { SftpConfig, ConfigManager } from './config';
+import { FtpTransport } from './ftp-transport';
+
+type DirFilter = (filePath: string, isDirectory: boolean) => boolean;
+
+// Subset API ssh2-sftp-client yang dipakai di sini; FtpTransport mengikuti bentuk yang sama.
+interface RemoteTransport {
+  connect(options: any): Promise<unknown>;
+  end(): Promise<unknown>;
+  mkdir(remoteDir: string, recursive?: boolean): Promise<unknown>;
+  put(localPath: string, remotePath: string): Promise<unknown>;
+  get(remotePath: string, localPath: string): Promise<unknown>;
+  delete(remotePath: string): Promise<unknown>;
+  list(remotePath: string): Promise<Array<{ name: string }>>;
+  uploadDir(localDir: string, remoteDir: string, options?: { filter?: DirFilter }): Promise<unknown>;
+  downloadDir(remoteDir: string, localDir: string, options?: { filter?: DirFilter }): Promise<unknown>;
+  on(event: string, listener: (...args: any[]) => void): unknown;
+  removeListener(event: string, listener: (...args: any[]) => void): unknown;
+}
+
+const isFtp = (config: SftpConfig) => config.protocol === 'ftp' || config.protocol === 'ftps';
 
 async function resolveEndpoint(host: string, port?: number) {
   const direct = { host, port: port ?? 22 };
@@ -35,7 +55,7 @@ async function resolveEndpoint(host: string, port?: number) {
 }
 
 export class SftpClient {
-  private client: Client;
+  private client: RemoteTransport;
   private config: SftpConfig;
   private connection: Connection;
   private configManager: ConfigManager;
@@ -44,14 +64,22 @@ export class SftpClient {
   private reconnectPromise: Promise<void> | null = null;
 
   constructor(config: SftpConfig, connection: Connection, configManager: ConfigManager) {
-    this.client = new Client();
     this.config = config;
     this.connection = connection;
     this.configManager = configManager;
+    this.client = this.createTransport(config);
+  }
 
-    this.client.on('close', () => this.markDisconnected('closed'));
-    this.client.on('end', () => this.markDisconnected('ended'));
-    this.client.on('error', (error) => this.markDisconnected('failed', error));
+  private createTransport(config: SftpConfig): RemoteTransport {
+    const transport: RemoteTransport = isFtp(config) ? new FtpTransport() : new Client();
+    // Event dari transport lama yang sudah diganti tidak boleh mengubah status koneksi yang baru.
+    const current = (handler: () => void) => () => {
+      if (this.client === transport) handler();
+    };
+    transport.on('close', current(() => this.markDisconnected('closed')));
+    transport.on('end', current(() => this.markDisconnected('ended')));
+    transport.on('error', (error: unknown) => current(() => this.markDisconnected('failed', error))());
+    return transport;
   }
 
   async updateConfig(config: SftpConfig): Promise<void> {
@@ -60,6 +88,9 @@ export class SftpClient {
     }
 
     await this.disconnect();
+    if (isFtp(config) !== isFtp(this.config)) {
+      this.client = this.createTransport(config);
+    }
     this.config = config;
   }
 
@@ -69,7 +100,7 @@ export class SftpClient {
 
     if (wasConnected) {
       const detail = error instanceof Error ? `: ${error.message}` : '';
-      this.connection.console.warn(`SFTP connection ${event}${detail}`);
+      this.connection.console.warn(`${this.protocolName()} connection ${event}${detail}`);
     }
   }
 
@@ -91,7 +122,32 @@ export class SftpClient {
     }
   }
 
+  private protocolName(): string {
+    if (this.config.protocol === 'ftp' && this.config.secure) return 'FTPS';
+    return (this.config.protocol ?? 'sftp').toUpperCase();
+  }
+
   private async establishConnection(): Promise<void> {
+    if (isFtp(this.config)) {
+      try {
+        await this.client.connect({
+          host: this.config.host,
+          port: this.config.port,
+          username: this.config.username,
+          password: this.config.password ?? '',
+          secure: this.config.protocol === 'ftps' ? (this.config.secure === 'implicit' ? 'implicit' : true) : (this.config.secure ?? false),
+          secureOptions: this.config.secureOptions,
+          readyTimeout: this.config.connectTimeout,
+        });
+        this.isConnected = true;
+        this.connection.console.log(`Connected to ${this.config.host} over ${this.protocolName()}`);
+      } catch (error) {
+        this.isConnected = false;
+        throw new Error(`Failed to connect to ${this.protocolName()} server: ${error}`);
+      }
+      return;
+    }
+
     try {
       const connectConfig: any = {
         ...await resolveEndpoint(this.config.host, this.config.port),
@@ -146,7 +202,7 @@ export class SftpClient {
     try {
       await this.client.end();
     } catch (error) {
-      this.connection.console.warn(`Failed to close SFTP connection cleanly: ${error}`);
+      this.connection.console.warn(`Failed to close ${this.protocolName()} connection cleanly: ${error}`);
     }
   }
 
@@ -173,7 +229,7 @@ export class SftpClient {
         'ERR_STREAM_DESTROYED',
         'ETIMEDOUT',
       ].includes(code) ||
-      /No SFTP connection available|Unexpected (?:close|end) event|socket (?:closed|disconnected)|write after end/i.test(
+      /No S?FTP connection available|Unexpected (?:close|end) event|socket (?:closed|disconnected)|write after end|Client is closed|Timeout \(control socket\)/i.test(
         message,
       )
     );
@@ -181,7 +237,7 @@ export class SftpClient {
 
   private async executeWithReconnect<T>(
     operationName: string,
-    operation: (client: Client) => Promise<T>,
+    operation: (client: RemoteTransport) => Promise<T>,
   ): Promise<T> {
     await this.connect();
 
@@ -193,7 +249,7 @@ export class SftpClient {
       }
 
       this.connection.console.warn(
-        `SFTP connection lost during ${operationName}; reconnecting and retrying once`,
+        `${this.protocolName()} connection lost during ${operationName}; reconnecting and retrying once`,
       );
       await this.reconnect();
       return operation(this.client);

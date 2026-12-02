@@ -9,9 +9,11 @@ export declare class SftpClient {
     private connectPromise;
     private reconnectPromise;
     constructor(config: SftpConfig, connection: Connection, configManager: ConfigManager);
+    private createTransport;
     updateConfig(config: SftpConfig): Promise<void>;
     private markDisconnected;
     private connect;
+    private protocolName;
     private establishConnection;
     private disconnect;
     private isConnectionFailure;

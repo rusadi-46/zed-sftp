@@ -11,10 +11,8 @@
   "secureOptions": {
     "rejectUnauthorized": true
   },
-  "passive": true,
   "ignore": [
     ".git",
     "node_modules"
   ]
 }
-

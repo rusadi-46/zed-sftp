@@ -1,3 +1,4 @@
+import type { ConnectionOptions } from "tls";
 export interface SftpConfig {
     name?: string;
     protocol?: "sftp" | "ftp" | "ftps";
@@ -17,6 +18,8 @@ export interface SftpConfig {
     concurrency?: number;
     connectTimeout?: number;
     keepalive?: number;
+    secure?: boolean | "implicit";
+    secureOptions?: ConnectionOptions;
     interactiveAuth?: boolean;
     algorithms?: {
         kex?: string[];

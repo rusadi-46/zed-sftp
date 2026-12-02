@@ -41,6 +41,8 @@ const ssh2_sftp_client_1 = __importDefault(require("ssh2-sftp-client"));
 const path = __importStar(require("path"));
 const fs = __importStar(require("fs"));
 const node_child_process_1 = require("node:child_process");
+const ftp_transport_1 = require("./ftp-transport");
+const isFtp = (config) => config.protocol === 'ftp' || config.protocol === 'ftps';
 async function resolveEndpoint(host, port) {
     const direct = { host, port: port ?? 22 };
     // Host tokens can be expanded by Match exec directives in the user's SSH config.
@@ -77,19 +79,31 @@ class SftpClient {
         this.isConnected = false;
         this.connectPromise = null;
         this.reconnectPromise = null;
-        this.client = new ssh2_sftp_client_1.default();
         this.config = config;
         this.connection = connection;
         this.configManager = configManager;
-        this.client.on('close', () => this.markDisconnected('closed'));
-        this.client.on('end', () => this.markDisconnected('ended'));
-        this.client.on('error', (error) => this.markDisconnected('failed', error));
+        this.client = this.createTransport(config);
+    }
+    createTransport(config) {
+        const transport = isFtp(config) ? new ftp_transport_1.FtpTransport() : new ssh2_sftp_client_1.default();
+        // Event dari transport lama yang sudah diganti tidak boleh mengubah status koneksi yang baru.
+        const current = (handler) => () => {
+            if (this.client === transport)
+                handler();
+        };
+        transport.on('close', current(() => this.markDisconnected('closed')));
+        transport.on('end', current(() => this.markDisconnected('ended')));
+        transport.on('error', (error) => current(() => this.markDisconnected('failed', error))());
+        return transport;
     }
     async updateConfig(config) {
         if (JSON.stringify(config) === JSON.stringify(this.config)) {
             return;
         }
         await this.disconnect();
+        if (isFtp(config) !== isFtp(this.config)) {
+            this.client = this.createTransport(config);
+        }
         this.config = config;
     }
     markDisconnected(event, error) {
@@ -97,7 +111,7 @@ class SftpClient {
         this.isConnected = false;
         if (wasConnected) {
             const detail = error instanceof Error ? `: ${error.message}` : '';
-            this.connection.console.warn(`SFTP connection ${event}${detail}`);
+            this.connection.console.warn(`${this.protocolName()} connection ${event}${detail}`);
         }
     }
     async connect() {
@@ -115,7 +129,32 @@ class SftpClient {
             this.connectPromise = null;
         }
     }
+    protocolName() {
+        if (this.config.protocol === 'ftp' && this.config.secure)
+            return 'FTPS';
+        return (this.config.protocol ?? 'sftp').toUpperCase();
+    }
     async establishConnection() {
+        if (isFtp(this.config)) {
+            try {
+                await this.client.connect({
+                    host: this.config.host,
+                    port: this.config.port,
+                    username: this.config.username,
+                    password: this.config.password ?? '',
+                    secure: this.config.protocol === 'ftps' ? (this.config.secure === 'implicit' ? 'implicit' : true) : (this.config.secure ?? false),
+                    secureOptions: this.config.secureOptions,
+                    readyTimeout: this.config.connectTimeout,
+                });
+                this.isConnected = true;
+                this.connection.console.log(`Connected to ${this.config.host} over ${this.protocolName()}`);
+            }
+            catch (error) {
+                this.isConnected = false;
+                throw new Error(`Failed to connect to ${this.protocolName()} server: ${error}`);
+            }
+            return;
+        }
         try {
             const connectConfig = {
                 ...await resolveEndpoint(this.config.host, this.config.port),
@@ -165,7 +204,7 @@ class SftpClient {
             await this.client.end();
         }
         catch (error) {
-            this.connection.console.warn(`Failed to close SFTP connection cleanly: ${error}`);
+            this.connection.console.warn(`Failed to close ${this.protocolName()} connection cleanly: ${error}`);
         }
     }
     isConnectionFailure(error) {
@@ -187,7 +226,7 @@ class SftpClient {
             'ERR_STREAM_DESTROYED',
             'ETIMEDOUT',
         ].includes(code) ||
-            /No SFTP connection available|Unexpected (?:close|end) event|socket (?:closed|disconnected)|write after end/i.test(message));
+            /No S?FTP connection available|Unexpected (?:close|end) event|socket (?:closed|disconnected)|write after end|Client is closed|Timeout \(control socket\)/i.test(message));
     }
     async executeWithReconnect(operationName, operation) {
         await this.connect();
@@ -198,7 +237,7 @@ class SftpClient {
             if (!this.isConnectionFailure(error)) {
                 throw error;
             }
-            this.connection.console.warn(`SFTP connection lost during ${operationName}; reconnecting and retrying once`);
+            this.connection.console.warn(`${this.protocolName()} connection lost during ${operationName}; reconnecting and retrying once`);
             await this.reconnect();
             return operation(this.client);
         }

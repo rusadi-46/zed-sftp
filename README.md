@@ -18,13 +18,14 @@ SFTP File Sync is a Zed extension for SFTP/FTP file synchronization, inspired by
 - **Download Confirmation** - Asks before a download overwrites local files
 - **SSH Agent Authentication** - Use keys loaded into `ssh-agent` without storing passphrases
 - **SSH Key Authentication** - Secure authentication with SSH keys
+- **FTP and FTPS** - Plain FTP, or FTP over explicit or implicit TLS
 - **Password Authentication** - Support for password-based authentication
 
 ## 🚀 How It Works
 
 This extension uses a **Language Server Protocol (LSP)** approach to watch for file changes and trigger uploads. When you save a file in Zed, the language server detects the save event and automatically uploads the file to your configured SFTP server.
 
-The language server is written in Node.js/TypeScript and uses the `ssh2-sftp-client` library for SFTP operations, providing the same functionality as vscode-sftp.
+The language server is written in Node.js/TypeScript and uses the `ssh2-sftp-client` library for SFTP and `basic-ftp` for FTP/FTPS, providing the same functionality as vscode-sftp.
 
 ## 📦 Installation
 
@@ -156,6 +157,25 @@ An explicit agent socket path is also supported. Windows users can set `"agent":
   "password": "your-password"
 }
 ```
+
+**FTP / FTPS:**
+
+FTP only supports username and password login. `privateKeyPath` and `agent` are rejected for FTP. Prefer FTPS over plain FTP, which sends the password unencrypted.
+
+```json
+{
+  "protocol": "ftps",
+  "host": "ftp.example.com",
+  "username": "ftpuser",
+  "password": "your-password",
+  "remotePath": "/public_html"
+}
+```
+
+- `"protocol": "ftps"` uses explicit TLS (`AUTH TLS`) on port 21. For implicit TLS (usually port 990), add `"secure": "implicit"` and `"port": 990`.
+- Configs from vscode-sftp keep working: `"protocol": "ftp"` with `"secure": true` is treated as FTPS.
+- TLS certificates are verified. For a self-signed certificate on a server you control, add `"secureOptions": { "rejectUnauthorized": false }`.
+- Transfers use passive mode.
 
 ### Multiple Profiles
 
@@ -321,11 +341,13 @@ This removes the server, the CLI, and the SFTP tasks and shortcuts. Your other t
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `name` | string | - | Connection name |
-| `protocol` | string | `sftp` | Only `sftp` is supported. `ftp` and `ftps` are rejected with an error until FTP support lands. |
+| `protocol` | string | `sftp` | `sftp`, `ftp`, or `ftps` |
+| `secure` | boolean \| `"implicit"` | `false` | FTP only: `true` for explicit TLS, `"implicit"` for implicit TLS |
+| `secureOptions` | object | - | FTPS only: Node.js TLS options, for example `{ "rejectUnauthorized": false }` |
 | `host` | string | **required** | Server hostname |
-| `port` | number | `22` | Server port |
+| `port` | number | `22` (SFTP), `21` (FTP) | Server port |
 | `username` | string | **required** | Username |
-| `password` | string | - | Password (not recommended) |
+| `password` | string | - | Password. Required for FTP/FTPS; for SFTP prefer `agent` or `privateKeyPath` |
 | `privateKeyPath` | string | - | Path to SSH private key |
 | `passphrase` | string | - | SSH key passphrase used with `privateKeyPath` |
 | `agent` | string | - | `$SSH_AUTH_SOCK`, an explicit agent socket path, or `pageant` |
@@ -408,7 +430,7 @@ This removes the server, the CLI, and the SFTP tasks and shortcuts. Your other t
 | Ignore Patterns | ✅ | ✅ | Implemented |
 | Remote Explorer | ✅ | ❌ | Planned |
 | Diff with Remote | ✅ | ✅ | Implemented (file) |
-| FTP/FTPS | ✅ | ❌ | Planned |
+| FTP/FTPS | ✅ | ✅ | Implemented |
 | File Watcher | ✅ | ✅ | Implemented (opt-in) |
 
 ## Alternative Solutions (If This Doesn't Work)
@@ -576,7 +598,7 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for detailed development instructions.
 
 - [ ] Remote file explorer
 - [x] Diff with remote files
-- [ ] FTP/FTPS protocol support
+- [x] FTP/FTPS protocol support
 - [x] File system watcher (beyond save events)
 - [x] Progress indicators
 - [ ] Conflict resolution

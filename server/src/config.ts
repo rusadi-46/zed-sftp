@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { minimatch } from "minimatch";
+import type { ConnectionOptions } from "tls";
 
 export interface SftpConfig {
 	name?: string;
@@ -21,6 +22,10 @@ export interface SftpConfig {
 	concurrency?: number;
 	connectTimeout?: number;
 	keepalive?: number;
+	// Kompatibel vscode-sftp: protocol "ftp" + secure true berarti FTPS.
+	secure?: boolean | "implicit";
+	// Opsi TLS untuk ftps, mis. { "rejectUnauthorized": false } untuk sertifikat self-signed.
+	secureOptions?: ConnectionOptions;
 	interactiveAuth?: boolean;
 	algorithms?: {
 		kex?: string[];
@@ -207,13 +212,21 @@ export class ConfigManager {
 				throw new Error("Missing required field: remotePath");
 			}
 
-			if (!this.config.password && !this.config.privateKeyPath && !this.config.agent) {
-				throw new Error("One of password, privateKeyPath, or agent must be provided");
+			this.config.protocol ??= "sftp";
+			if (!["sftp", "ftp", "ftps"].includes(this.config.protocol)) {
+				throw new Error(`Unsupported protocol "${this.config.protocol}"; use "sftp", "ftp", or "ftps"`);
 			}
 
-			this.config.protocol ??= "sftp";
-			if (this.config.protocol !== "sftp") {
-				throw new Error(`Protocol "${this.config.protocol}" is not supported yet; only "sftp" is available`);
+			if (this.config.protocol === "sftp") {
+				if (!this.config.password && !this.config.privateKeyPath && !this.config.agent) {
+					throw new Error("One of password, privateKeyPath, or agent must be provided");
+				}
+			} else if (typeof this.config.password !== "string") {
+				// FTP hanya mengenal login username/password; kunci SSH dan agent tidak berlaku.
+				throw new Error(`${this.config.protocol.toUpperCase()} requires a password`);
+			}
+			if (this.config.secure !== undefined && this.config.secure !== true && this.config.secure !== false && this.config.secure !== "implicit") {
+				throw new Error(`Unsupported secure value ${JSON.stringify(this.config.secure)}; use true, false, or "implicit"`);
 			}
 
 			// Set default local path
