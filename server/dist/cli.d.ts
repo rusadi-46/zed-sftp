@@ -10,6 +10,15 @@ export interface CliArgs {
     profile?: string;
     yes: boolean;
 }
+declare const SHUTDOWN_SIGNALS: {
+    readonly SIGHUP: 1;
+    readonly SIGINT: 2;
+    readonly SIGTERM: 15;
+};
+type ShutdownSignal = keyof typeof SHUTDOWN_SIGNALS;
+export declare function closeOnSignal(client: {
+    close(): Promise<void>;
+}, exit?: (signal: ShutdownSignal) => void, timeoutMs?: number): () => void;
 export interface RunOptions {
     confirm?: (question: string) => Promise<boolean>;
     openDiff?: OpenDiff;

@@ -34,6 +34,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.closeOnSignal = closeOnSignal;
 exports.parseArgs = parseArgs;
 exports.promptYesNo = promptYesNo;
 exports.run = run;
@@ -48,6 +49,38 @@ const explorer_1 = require("./explorer");
 // jadi CLI ini dipanggil lewat Zed Tasks (`task: spawn`) memakai $ZED_WORKTREE_ROOT dan $ZED_FILE.
 const USAGE = "Usage: zed-sftp <upload|download|upload-folder|download-folder|diff|delete-remote|sync|sync-remote|browse> <workspace-root> [path] [--profile=name] [--yes]";
 const COMMANDS = ["upload", "download", "upload-folder", "download-folder", "diff", "delete-remote", "sync", "sync-remote", "browse"];
+const SHUTDOWN_SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 };
+// SIGHUP berarti terminal sudah ditutup. process.exit() akan memulihkan mode TTY yang hilang, gagal
+// dengan EIO, lalu Node abort; mengirim ulang sinyal dengan aksi default kernel menghindari jalur itu.
+function exitForSignal(signal) {
+    if (signal === "SIGHUP") {
+        process.removeAllListeners("SIGHUP");
+        process.kill(process.pid, "SIGHUP");
+        return;
+    }
+    process.exit(128 + SHUTDOWN_SIGNALS[signal]);
+}
+// Menutup tab terminal Zed mengirim SIGHUP. Tanpa handler, Node langsung mati dan socket diputus OS
+// tanpa salam penutup ke server; di sini koneksi ditutup dulu, dengan batas waktu agar tidak menggantung.
+function closeOnSignal(client, exit = exitForSignal, timeoutMs = 2000) {
+    let closing = false;
+    const handlers = Object.keys(SHUTDOWN_SIGNALS).map((signal) => {
+        const handler = () => {
+            if (closing)
+                return;
+            closing = true;
+            const timer = setTimeout(() => exit(signal), timeoutMs);
+            // close() tidak pernah reject: kegagalan menutup sudah dicatat oleh SftpClient.disconnect.
+            client.close().finally(() => {
+                clearTimeout(timer);
+                exit(signal);
+            });
+        };
+        process.on(signal, handler);
+        return [signal, handler];
+    });
+    return () => handlers.forEach(([signal, handler]) => process.off(signal, handler));
+}
 // Mulai dari folder remote pasangan path yang diberikan (mis. folder file aktif); kembali ke root
 // bila path di luar context atau folder itu belum ada di server.
 async function openStartFolder(explorer, args, configManager, remoteRoot) {
@@ -75,9 +108,12 @@ async function runExplorerTui(explorer) {
         throw new Error("browse needs an interactive terminal; run it from the \"SFTP: Browse Remote\" task or a terminal");
     }
     const draw = () => stdout.write(`\x1b[H\x1b[2J${explorer.render(stdout.columns || 80, stdout.rows || 24).join("\r\n")}`);
+    // Juga dijalankan saat proses keluar karena SIGINT/SIGTERM di tengah explorer.
+    const restoreScreen = () => stdout.write("\x1b[?25h\x1b[?1049l");
     readline.emitKeypressEvents(stdin);
     stdin.setRawMode(true);
     stdout.write("\x1b[?1049h\x1b[?25l");
+    process.once("exit", restoreScreen);
     let onKey;
     try {
         draw();
@@ -105,7 +141,8 @@ async function runExplorerTui(explorer) {
         stdout.off("resize", draw);
         stdin.setRawMode(false);
         stdin.pause();
-        stdout.write("\x1b[?25h\x1b[?1049l");
+        process.off("exit", restoreScreen);
+        restoreScreen();
     }
 }
 function parseArgs(argv) {
@@ -175,6 +212,7 @@ async function run(args, options = {}) {
         console: { log: quiet ? () => { } : console.log, warn: (message) => warn(message) },
     };
     const client = new sftp_client_1.SftpClient(config, logger, configManager);
+    const stopSignalHandling = closeOnSignal(client);
     try {
         if (args.command === "browse") {
             const remoteRoot = client.remoteRoot();
@@ -228,6 +266,7 @@ async function run(args, options = {}) {
         }
     }
     finally {
+        stopSignalHandling();
         await client.close();
     }
 }

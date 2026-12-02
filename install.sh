@@ -84,7 +84,9 @@ update_keymap() {
 	node - "$mode" "$KEYMAP_FILE" "$INSTALL_HOME/server/dist/config.js" <<'NODE'
 const fs = require("fs");
 const [mode, file, configModule] = process.argv.slice(2);
-const wanted = { "ctrl-alt-u": "SFTP: Upload File", "ctrl-alt-d": "SFTP: Download File" };
+// Ctrl+Alt+D dipakai GNOME/Ubuntu untuk "show desktop", jadi download memakai Ctrl+Alt+Shift+D.
+// Binding lama milik installer dihapus di atas, sehingga instalasi ulang ikut memindahkannya.
+const wanted = { "ctrl-alt-u": "SFTP: Upload File", "ctrl-alt-shift-d": "SFTP: Download File" };
 const isOurs = action => Array.isArray(action) && action[0] === "task::Spawn" && /^SFTP: /.test(action[1]?.task_name ?? "");
 let keymap = [];
 if (fs.existsSync(file)) {
@@ -227,7 +229,7 @@ install() {
 	cat <<EOF
 
 Pemakaian:
-  - Ctrl+Alt+U / Ctrl+Alt+D: upload / download file yang sedang dibuka
+  - Ctrl+Alt+U / Ctrl+Alt+Shift+D: upload / download file yang sedang dibuka
   - Ctrl+Shift+P > "task: spawn" > SFTP: Upload File / Download File / ...
   - Ctrl+. atau klik kanan di editor > Show Code Actions > SFTP: ...
 EOF

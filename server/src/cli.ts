@@ -23,6 +23,45 @@ export interface CliArgs {
 	yes: boolean;
 }
 
+const SHUTDOWN_SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const;
+type ShutdownSignal = keyof typeof SHUTDOWN_SIGNALS;
+
+// SIGHUP berarti terminal sudah ditutup. process.exit() akan memulihkan mode TTY yang hilang, gagal
+// dengan EIO, lalu Node abort; mengirim ulang sinyal dengan aksi default kernel menghindari jalur itu.
+function exitForSignal(signal: ShutdownSignal): void {
+	if (signal === "SIGHUP") {
+		process.removeAllListeners("SIGHUP");
+		process.kill(process.pid, "SIGHUP");
+		return;
+	}
+	process.exit(128 + SHUTDOWN_SIGNALS[signal]);
+}
+
+// Menutup tab terminal Zed mengirim SIGHUP. Tanpa handler, Node langsung mati dan socket diputus OS
+// tanpa salam penutup ke server; di sini koneksi ditutup dulu, dengan batas waktu agar tidak menggantung.
+export function closeOnSignal(
+	client: { close(): Promise<void> },
+	exit: (signal: ShutdownSignal) => void = exitForSignal,
+	timeoutMs = 2000,
+): () => void {
+	let closing = false;
+	const handlers = (Object.keys(SHUTDOWN_SIGNALS) as ShutdownSignal[]).map((signal) => {
+		const handler = () => {
+			if (closing) return;
+			closing = true;
+			const timer = setTimeout(() => exit(signal), timeoutMs);
+			// close() tidak pernah reject: kegagalan menutup sudah dicatat oleh SftpClient.disconnect.
+			client.close().finally(() => {
+				clearTimeout(timer);
+				exit(signal);
+			});
+		};
+		process.on(signal, handler);
+		return [signal, handler] as const;
+	});
+	return () => handlers.forEach(([signal, handler]) => process.off(signal, handler));
+}
+
 export interface RunOptions {
 	confirm?: (question: string) => Promise<boolean>;
 	openDiff?: OpenDiff;
@@ -58,9 +97,12 @@ async function runExplorerTui(explorer: Explorer): Promise<void> {
 
 	const draw = () =>
 		stdout.write(`\x1b[H\x1b[2J${explorer.render(stdout.columns || 80, stdout.rows || 24).join("\r\n")}`);
+	// Juga dijalankan saat proses keluar karena SIGINT/SIGTERM di tengah explorer.
+	const restoreScreen = () => stdout.write("\x1b[?25h\x1b[?1049l");
 	readline.emitKeypressEvents(stdin);
 	stdin.setRawMode(true);
 	stdout.write("\x1b[?1049h\x1b[?25l");
+	process.once("exit", restoreScreen);
 	let onKey: ((input: string, key: Key | undefined) => void) | undefined;
 	try {
 		draw();
@@ -85,7 +127,8 @@ async function runExplorerTui(explorer: Explorer): Promise<void> {
 		stdout.off("resize", draw);
 		stdin.setRawMode(false);
 		stdin.pause();
-		stdout.write("\x1b[?25h\x1b[?1049l");
+		process.off("exit", restoreScreen);
+		restoreScreen();
 	}
 }
 
@@ -157,6 +200,7 @@ export async function run(args: CliArgs, options: RunOptions = {}): Promise<void
 		console: { log: quiet ? () => {} : console.log, warn: (message: string) => warn(message) },
 	} as unknown as Connection;
 	const client = new SftpClient(config, logger, configManager);
+	const stopSignalHandling = closeOnSignal(client);
 	try {
 		if (args.command === "browse") {
 			const remoteRoot = client.remoteRoot();
@@ -194,6 +238,7 @@ export async function run(args: CliArgs, options: RunOptions = {}): Promise<void
 			case "sync-remote": await client.syncRemoteToLocal(); break;
 		}
 	} finally {
+		stopSignalHandling();
 		await client.close();
 	}
 }

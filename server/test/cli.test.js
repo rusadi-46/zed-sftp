@@ -114,3 +114,33 @@ test("browse takes an optional start path and needs a reachable server", async (
   );
   assert.equal(started, false, "the explorer must not open when the first listing fails");
 });
+
+test("closing the terminal closes the connection before exiting", async () => {
+  const { closeOnSignal } = require("../dist/cli");
+  const exits = [];
+  let closes = 0;
+  const stop = closeOnSignal({ close: async () => { closes += 1; } }, (code) => exits.push(code));
+  try {
+    process.emit("SIGHUP", "SIGHUP");
+    process.emit("SIGTERM", "SIGTERM");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(closes, 1, "a second signal must not close twice");
+    assert.deepEqual(exits, ["SIGHUP"]);
+  } finally {
+    stop();
+  }
+  assert.equal(process.listenerCount("SIGHUP"), 0, "handlers are removed after the command finishes");
+});
+
+test("a hanging close still exits after the timeout", async () => {
+  const { closeOnSignal } = require("../dist/cli");
+  const exits = [];
+  const stop = closeOnSignal({ close: () => new Promise(() => {}) }, (code) => exits.push(code), 20);
+  try {
+    process.emit("SIGTERM", "SIGTERM");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.deepEqual(exits, ["SIGTERM"]);
+  } finally {
+    stop();
+  }
+});

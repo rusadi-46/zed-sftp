@@ -80,7 +80,7 @@ The installer:
 - copies the extension source to `~/.local/share/zed-sftp/extension`
 - links `zed-sftp` (CLI) and `zed-sftp-server` (language server) into `~/.local/bin`
 - adds the **SFTP: …** tasks to `~/.config/zed/tasks.json`, keeping your other tasks (a backup is written to `tasks.json.bak`)
-- adds `Ctrl+Alt+U` / `Ctrl+Alt+D` shortcuts to `~/.config/zed/keymap.json` (skipped for keys you already use; pass `--no-keymap` to skip entirely)
+- adds `Ctrl+Alt+U` / `Ctrl+Alt+Shift+D` shortcuts to `~/.config/zed/keymap.json` (skipped for keys you already use; pass `--no-keymap` to skip entirely)
 
 Then in Zed open Extensions, uninstall any existing copy of SFTP File Sync, click **Install Dev Extension**, and select `~/.local/share/zed-sftp/extension`. The clone is no longer needed afterwards. Re-run `./install.sh` from a newer clone to update, or `./install.sh --uninstall` to remove everything. Override the locations with `ZED_SFTP_HOME`, `ZED_SFTP_BIN`, and `ZED_CONFIG_DIR`.
 
@@ -258,7 +258,7 @@ To check that the server picked up your configuration, open the command palette,
 | Action | Shortcut | Command palette (`task: spawn`) | Editor right-click → Show Code Actions (`Ctrl+.`) |
 |--------|----------|---------------------------------|---------------------------------------------------|
 | Upload current file | `Ctrl+Alt+U` | SFTP: Upload File | SFTP: Upload File |
-| Download current file | `Ctrl+Alt+D` | SFTP: Download File | SFTP: Download File |
+| Download current file | `Ctrl+Alt+Shift+D` | SFTP: Download File | SFTP: Download File |
 | Diff current file with remote | - | SFTP: Diff File with Remote | SFTP: Diff with Remote |
 | Delete current file's remote copy | - | SFTP: Delete Remote File | SFTP: Delete Remote File |
 | Upload current file's folder | - | SFTP: Upload Current Folder | SFTP: Upload Current Folder |
@@ -343,7 +343,7 @@ To add the tasks by hand, copy [`examples/zed-tasks.example.json`](examples/zed-
 
 ### Custom Shortcuts
 
-`install.sh` binds `Ctrl+Alt+U` and `Ctrl+Alt+D`. To change or add keys, edit `~/.config/zed/keymap.json`:
+`install.sh` binds `Ctrl+Alt+U` and `Ctrl+Alt+Shift+D` (`Ctrl+Alt+D` is "show desktop" on Ubuntu/GNOME). To change or add keys, edit `~/.config/zed/keymap.json`:
 
 ```json
 [
@@ -351,7 +351,7 @@ To add the tasks by hand, copy [`examples/zed-tasks.example.json`](examples/zed-
     "context": "Editor",
     "bindings": {
       "ctrl-alt-u": ["task::Spawn", { "task_name": "SFTP: Upload File" }],
-      "ctrl-alt-d": ["task::Spawn", { "task_name": "SFTP: Download File" }],
+      "ctrl-alt-shift-d": ["task::Spawn", { "task_name": "SFTP: Download File" }],
       "ctrl-alt-shift-u": ["task::Spawn", { "task_name": "SFTP: Upload Current Folder" }]
     }
   }
